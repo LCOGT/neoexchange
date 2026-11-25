@@ -29,6 +29,10 @@ Files under `/apophis/eng/rocks/Hera/20260712/`.
 - **ZUDS:** no upstream changes since the commit the local checkout is on (16a8f03, 2020-08-06). Our call is a
   faithful copy of `zuds/hotpants.py` except for the parts that needed ZUDS's own infrastructure (the mask, the
   weight-map noise images) and two option choices (`-ko 4 -bgo 0`); the missing mask is the one that matters.
+- **2026-07-19/20 follow-up (§7):** the seeing-scaled kernel and substamp sizes fail outright on a poor-seeing
+  night (Didymos's tile on all 72 r′ frames of 07-19) and are replaced by fixed `-r 10 -rss 25`. The number of
+  kernel stars a region builds decides whether its fit survives, and that depends on the field and template, so no
+  single `-ft` is right: HOTPANTS's own per-region fallback (`-ft 10 -nft 0.264 -sft 0.5`) is used instead.
 
 ## 1. Symptom
 
@@ -209,7 +213,8 @@ adds `-imi <e92>.mask.fits`. Tests: `TestCreateHotpantsMask` (`test_image_subs.p
 **Candidates, not adopted without a decision:**
 - `-ft 10` (or `-nsx/-nsy 10`): more substamps; repaired 0086/0090 in the five-frame tests but over the whole
   night it moves six Didymos points (two by ≈0.1 mag), leaves region 05 marginal on the three sharpest frames and
-  does not reduce the scatter (§4). Not recommended as is.
+  does not reduce the scatter (§4). Not recommended as is. *Superseded by §7: with fixed `-r 10 -rss 25` the
+  threshold no longer moves the 07-12 photometry, and `-ft 10` with a per-region fallback is now the setting.*
 - `-bgo 0`: both inputs are background-subtracted; a constant per region is the physically right model. Repaired
   0090's centre region in the five-frame test; not run night-wide.
 - Let HOTPANTS choose the convolution direction (drop `-c t`), or convolve the image only when the science FWHM is
@@ -222,3 +227,139 @@ adds `-imi <e92>.mask.fits`. Tests: `TestCreateHotpantsMask` (`test_image_subs.p
 - Re-running the DIA on 35906/36005 would change the e93 tiles and the `examine_subtractions` flags but not one
   Didymos measurement (§4), so the Fix 9/Fix 22 photometry stands; regenerate only if the e93 files themselves are
   a deliverable.
+
+## 7. 2026-07-19/20: kernel size and the kernel-star threshold
+
+Work of 2026-11-15 to 2026-11-25 on Blocks 36071 (2026-07-19, Field #13, 72 × 270 s frames per camera) and 36104
+(2026-07-20, Field #14, 55 per camera), files under `/apophis/eng/rocks/Hera/2026071{9,20}_refit/`. Both nights are
+far poorer than 07-12: r′ FWHM 1.9–5.4″ on 07-19 against a 2.3″ template. Didymos is in region 04 on every frame of
+both nights. Scratch scripts and results: `/data/tlister/hotpants_demo/0719_test/` (`scripts/`, `night_ep07/`,
+`ftstudy/`).
+
+### 7.1 Fixed kernel and substamp sizes
+
+`determine_hotpants_options()` used to scale both sizes with the science seeing (`-r 2.5·FWHM`, `-rss 6·FWHM`, in
+pixels). On 07-19 that gives `-r` 18–50 px and `-rss` 43–121 px, against stamp cells of ≈114 px. The substamps no
+longer fit, and HOTPANTS responds by cutting the number of cells ("too many stamps requested"): from 6 × 6 per
+region to 5 × 5 at 1.9″ (frame 0080) and to 2 × 2 at 4.8″ (frame 0143), where no region builds more than
+two stamps. All 72 r′ frames were re-subtracted four ways
+(`scripts/night_ep07.py` → `night_ep07/results.json`, tallied by `ftstudy/tally_rss.py`); a region counts as failed
+when `FSIG > 3` or its clipped residual sigma exceeds 200 counts:
+
+| variant | frames with a failed region | Didymos tile failed | failed regions (of 648) |
+|---|---|---|---|
+| seeing-scaled `-r`/`-rss`, default `-ft 20` (as committed) | **72** | **72** | 496 (all nine on 29 frames) |
+| A: `-r 10 -rss 25 -ft 10` | **3** | 3 (0143, 0144, 0147; FWHM 4.7–5.2″) | 3 |
+| B: `-r` = 1.15 × kernel FWHM (min 10), `-rss 2.5·r`, `-ft 10` | 15 | 12 | 30 |
+| C: as B with `-ft 5` | 6 | 4 | 6 |
+
+The kernel FWHM in B and C is the quadrature difference of the science and template FWHM, i.e. the size the kernel
+physically has to carry; it only departs from 10 px above ≈3.3″ seeing and is worse than the fixed size wherever
+it does. Below 3.5″ (53 frames) A, B and C have no failed region at all. Fixed sizes also help the good night:
+re-running 07-12 with `-r 10 -rss 25` at `-ft 20` leaves no failed region in any of the four bands, where the
+production run with seeing-scaled sizes had 24 g′ frames failing region 05 (that rerun reused the masks grown with
+the old `rss`). **`-r 10 -rss 25` is adopted**; the mask is grown by the same `rss`.
+
+### 7.2 The number of kernel stars decides, not the filter
+
+The apophis2 e93s of both nights were made with `-r 10 -rss 25 -ft 10`. At that setting the 07-19 g′ Didymos tile
+was garbage on about 70 of 72 frames, and g′ was re-run at `-ft 5`. That looks like a g′ problem and is not: g′ on
+07-20, a different field and template, has no failed region at `-ft 10`.
+
+With `-c t` HOTPANTS takes its kernel stars from the *template* only (`getPsfCenters()`: peaks above
+`ft` × the template stamp noise), at most one per stamp cell, and there are `int(nsx) × int(nsy)` = 6 × 6 = 36
+cells in each of the nine regions. The 07-19 g′ target tile builds a median of 3 stamps at `-ft 20`, 6 at `-ft 10`
+and 10 at `-ft 5`. Over all three nights, four bands and three thresholds (852 frames, 23 004 region fits;
+`ftstudy/night_ft.py` → `ft_07{12,19,20}.jsonl`, each frame re-run from its own `DIFFCMD` with `-ft 20/10/5 -nft 0
+-v 1`) the stamp count predicts failure cleanly:
+
+| stamps built in the region | regions failed |
+|---|---|
+| ≤ 5 | 498 / 498 (100 %) |
+| 6 | 255 / 486 (52 %) |
+| 7 | 62 / 610 (10 %) |
+| 8–9 | 87 / 1494 (6 %) |
+| 10–12 | 30 / 3007 (1 %) |
+| ≥ 13 | 168 / 16 909 (1 %) |
+
+The `-ko 2` spatial variation costs six coefficients per kernel component, so a region needs comfortably more than
+six stars. "Failed" here is stricter than in §7.1: `FSIG ≥ 3`, or `KSUM` more than 15 % from the frame's median, or a
+clipped residual sigma more than 3× the best that region reached at any threshold. The third test is needed because
+**the header `FSIG` does not reveal a starved fit**: 26 g′ target tiles on 07-19 at `-ft 10` (all with 6 stamps) have
+`FSIG` ≈ 1.5 with a residual sigma of ≈21 000 counts against 33, and Didymos 1.7 mag off.
+
+### 7.3 Fixed thresholds against a per-region fallback
+
+Regions are fitted independently, so any rule of the form "use threshold a, or b where fewer than N stamps were
+built" can be scored from the fixed-threshold runs (`ftstudy/final_ft.py`). Frames with any failed region / with the
+Didymos tile failed, per night (344, 288 and 220 frames) and in total:
+
+| rule | 07-12 | 07-19 | 07-20 | all 852 | failed regions (of 7668) |
+|---|---|---|---|---|---|
+| fixed 20 (HOTPANTS default) | 0 / 0 | 191 / 176 | 95 / 1 | 286 / 177 | 769 |
+| fixed 10 | 2 / 0 | 88 / 78 | 3 / 1 | 93 / 79 | 186 |
+| fixed 5 | 73 / 0 | 17 / 4 | 3 / 1 | 93 / 5 | 145 |
+| 20, dropping to 10 if < 10 stamps | 0 / 0 | 89 / 78 | 7 / 1 | 96 / 79 | 190 |
+| 20, dropping to 5 if < 10 | 0 / 0 | 19 / 4 | 8 / 1 | 27 / 5 | 49 |
+| 10, dropping to 5 if < 8 | 2 / 0 | 54 / 11 | 2 / 1 | 58 / 12 | 82 |
+| 10, dropping to 5 if < 9 | 2 / 0 | 32 / 11 | 2 / 1 | 36 / 12 | 60 |
+| **10, dropping to 5 if < 10** | 2 / 0 | 22 / 8 | 3 / 1 | **27 / 9** | 53 |
+| 10, dropping to 5 if < 11 | 2 / 0 | 17 / 4 | 3 / 1 | 22 / 5 | 48 |
+| 10, dropping to 5 if < 12 | 2 / 0 | 17 / 3 | 3 / 1 | 22 / 4 | 47 |
+| 20 → 10 → 5 ladder at < 10 | 0 / 0 | 23 / 8 | 7 / 1 | 30 / 9 | 57 |
+
+- **A low threshold everywhere is not safe.** Fixed 5 moves its failures to the good night: 73 frames on 07-12
+  with the kernel sum more than 15 % off in an outer region (regions 00, 03, 05, 06; never the target tile). On
+  07-19 g′ frame 0100 the kernel sum varies by up to 22 % between regions at `-ft 5` against ≈3 % at `-ft 10`.
+- **Trigger level.** `< 10` is adopted. `< 11` rescues four more Didymos tiles, all on 07-19 (bad-seeing r′ and i′
+  frames), but moves 69 of the 72 r′ target tiles on that night to `-ft 5` instead of 16, where the r′
+  point-to-point scatter was 0.066 against 0.060 mag (0.059 against 0.045 below 3″ seeing). The estimator is good
+  to about ±0.01–0.015 at this sample size, so this is a judgement, not a measurement.
+- **The threshold does not bias the photometry** where the tile is healthy: the Didymos 6 px magnitude differs
+  between thresholds by ≤ 0.002 mag in the median (07-20 g′ at 10 − 20: −0.008), with a frame-to-frame sd of
+  0.003–0.005 mag on 07-12 (z_s 0.008) and 0.006–0.024 on the two poor nights. r′ point-to-point scatter at
+  `-ft 20`/`10`/`5`: 0.033/0.034/0.035 (07-12), 0.060/0.060/0.066 (07-19, 53/67/72 usable frames),
+  0.079/0.074/0.070 (07-20). §4's objection to `-ft 10` (six 07-12 Didymos points moved, two by ≈0.1 mag) was made
+  with the seeing-scaled sizes and does not survive `-r 10 -rss 25`.
+- **What is left is not a star-count problem:** frames with seeing above ≈4.6″, and about a dozen g′ frames on
+  07-19 with a non-target region that fails even at `-ft 5`.
+
+### 7.4 The HOTPANTS fallback (`-nft`, `-sft`)
+
+HOTPANTS already has this rule (`main.c`, after the stamp search for each region): if the fraction of stamp cells
+that built a stamp is below `-nft`, the region's threshold is multiplied by `-sft` and the search is repeated,
+once, for that region only. The defaults (`-nft 0.1`, `-sft 0.5`) fire below 4 of 36 stamps, too late to be of use
+here. `determine_hotpants_options()` now passes
+
+    -ft 10 -nft 0.264 -sft 0.5
+
+with `nft = (min_stamps − 0.5) / (int(nsx) · int(nsy))` and `min_stamps = 10`, rounded to three places and capped
+at 1 (HOTPANTS truncates `-nsx`/`-nsy` to integers and aborts on `-nft` > 1). Checked with `ftstudy/probe.py` and
+`check3.py`:
+
+- 07-19 g′ 0100 with `-ft 10 -nft 0.25 -sft 0.5`: regions 02–05 (8, 8, 6 and 8 stamps) are rescaled and reproduce
+  the fixed `-ft 5` `KSUM`/`FSIG` exactly; the other five regions are unchanged.
+- 07-20 r′ 0070 with `-nft 0.264`: nothing is rescaled and all nine regions are pixel-identical to the production
+  e93.
+- 07-20 g′ 0070: regions 01, 07 and 08 are rescaled; every other region is pixel-identical to production apart
+  from the single border row/column shared with a rescaled neighbour.
+- A plain local `-ft 10` re-run reproduces the production e93 with no differing pixel, so the comparisons are
+  against a faithful baseline.
+
+Tests: the expected command lines in `TestDetermineHotpantsOptions`/`TestHotpantsRunner` gain
+`-ft 10 -nft 0.264 -sft 0.5` and `-r 10.0 -rss 25.0`; the self-subtraction regression pixels are unchanged by the
+fallback.
+
+### 7.5 Consequences and limits
+
+- **No re-run of delivered photometry is needed.** Under the adopted rule the Didymos tile is unchanged on 07-20 in
+  all four bands and on 07-19 g′ (all 72 tiles go to `-ft 5`, as delivered); 16 of the 72 r′ tiles on 07-19 would
+  be refitted at `-ft 5`.
+- One retry step only: a 20 → 10 → 5 ladder would need a HOTPANTS patch and scores no better (table above).
+- `run_hotpants()` discards HOTPANTS's output, so the stamp counts and any rescaling are not recorded; the header
+  `FSIG` is not a substitute (§7.2). A region health check would need the per-region residual sigma.
+- The evidence is three nights, two fields and one instrument (2048² MuSCAT4 frames, 36 cells per region). The
+  10-stamp level is untested on other cameras; on a frame small enough that a region holds fewer than 10 cells the
+  cap makes the fallback fire whenever any cell is empty.
+- An earlier proposal to splice individually re-run regions into the production e93 (2026-11-04) was set aside as
+  too invasive; the fallback does the same job inside a single HOTPANTS run.
