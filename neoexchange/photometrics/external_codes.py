@@ -508,12 +508,28 @@ def determine_hotpants_options(ref, sci, source_dir, dest_dir, dbgOptions=False)
     nsx = sci_header['NAXIS1'] / 100. / nreg_side    #number of each region's stamps in x dimension (10)
     nsy = sci_header['NAXIS2'] / 100. / nreg_side    #number of each region's stamps in y dimension (10)
 
-    sci_wcs = WCS(sci_header)
-    pixscale = proj_plane_pixel_scales(sci_wcs).mean()*3600.0   #arcsec/pix
-    seearcsec = sci_header['L1FWHM'] #Frame FWHM in arcsec
-    seepix = seearcsec / pixscale #Convert arcsec to pixels
-    r = 2.5 * seepix    #convolution kernel half width {10}
-    rss = 6. * seepix   #half width substamp to extract around each centroid (15)
+    # Fixed kernel/substamp sizes. Scaling them with the science FWHM (2.5 x and 6 x seeing)
+    # gave r=45/rss=108 px at 4.8" seeing against a 2.3" template; the substamps then no
+    # longer fit the stamp cells, HOTPANTS cuts each region to 2x2 cells and the fit is
+    # garbage (Didymos's tile failed on all 72 r' frames of 2026-07-19). The kernel only has
+    # to carry the PSF *difference*: r=10/rss=25 left 3 of those 72 failing, all at >=4.66"
+    # seeing, and none below 3.5" (docs/Hera_2026/hotpants_dia_investigation.md, section 7.1).
+    r = 10.0     #convolution kernel half width {10}
+    rss = 25.0   #half width substamp to extract around each centroid (15)
+
+    # With `-c t` the kernel stars are template peaks above `ft` x the template noise, at
+    # most one per stamp cell, so their number depends on the field and template, not the
+    # filter. A region that builds too few gets a garbage fit that the header FSIG does
+    # not reveal (2026-07-12/19/20 MuSCAT4, 852 frames at ft=20/10/5: every region with
+    # <=5 stamps failed, half of those with 6, ~1% with >=10). Lowering `ft` everywhere is
+    # no cure (ft=5 left the kernel sum >15% off in outer regions of 73 frames on the good
+    # night), so HOTPANTS's own per-region fallback is used: a region building fewer than
+    # `min_stamps` has its threshold scaled by `sft`, once, leaving other regions untouched.
+    ft = 10            #RMS threshold for kernel fitting (20)
+    min_stamps = 10
+    # HOTPANTS truncates nsx/nsy to integers and aborts if nft > 1
+    nft = min(1.0, round((min_stamps - 0.5) / max(1, int(nsx) * int(nsy)), 3))    #this fraction of stamps are not filled (0.1)
+    sft = 0.5          #scale fitthresh by this fraction if... (0.5)
 
     fin = sqrt(50000.) #noise image only fillvalue (0.0e+00)
 
@@ -537,7 +553,7 @@ def determine_hotpants_options(ref, sci, source_dir, dest_dir, dbgOptions=False)
     options = f'-inim {sci_bkgsub} -tmplim {aligned_ref} -outim {output_diff_image} ' \
               f'-tni {aligned_rms} -ini {sci_rms} -oni {output_noise_image} ' \
               f'-imi {sci_mask} ' \
-              f'-hki -n i -c t -v 0 ' \
+              f'-hki -n i -c t -v 0 -ft {ft} -nft {nft} -sft {sft} ' \
               f'-tu {satlev} -iu {satlev} ' \
               f'-tl {tl} -il {il} ' \
               f'-nrx {nrx} -nry {nry} -nsx {nsx} -nsy {nsy} ' \
