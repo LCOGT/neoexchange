@@ -61,7 +61,20 @@ logger = logging.getLogger(__name__)
 ZP_APERTURE_MARKER = 'NEOX_ZP_APERTURE'
 
 # Reference epoch (Julian years) of the positions in each Gaia data release
-GAIA_CATALOG_EPOCHS = {'GAIA-DR2': 2015.5, 'GAIA-EDR3': 2016.0, 'GAIA-DR3': 2016.0}
+GAIA_CATALOG_EPOCHS = {'GAIA-DR2': 2015.5, 'GAIA-EDR3': 2016.0, 'GAIA-DR3': 2016.0, 'GAIA-DR4': 2017.5}
+# Releases fetched from the ESA Gaia archive (not Vizier) and their source tables there
+GAIA_ARCHIVE_TABLES = {'GAIA-DR4': 'gaiadr4.gaia_source'}
+# ESA Gaia archive columns and the Vizier names that propagate_gaia_positions() reads
+GAIA_ARCHIVE_COLUMNS = {'ra': 'RA_ICRS', 'dec': 'DE_ICRS', 'ra_error': 'e_RA_ICRS', 'dec_error': 'e_DE_ICRS',
+                        'pmra': 'pmRA', 'pmdec': 'pmDE', 'pmra_error': 'e_pmRA', 'pmdec_error': 'e_pmDE',
+                        'phot_g_mean_mag': 'Gmag'}
+# Astrometric quality cuts (ADQL) on the reference stars. For DR4 this is the example
+# filter of section 4.6.5 of the DR4 documentation plus the unreliable_astrometry flag
+# (DR4 astrometric solution paper, sections 4.5 and 7.6), which also leaves only AGIS
+# six-parameter solutions as the flag is NULL for the others. astrometric_gof_al
+# replaces ruwe as the goodness-of-fit measure in DR4.
+GAIA_ARCHIVE_QUALITY_CUTS = {'GAIA-DR4': "pmra IS NOT NULL AND astrometric_gof_al < 8 AND astrometric_sigma5d_max < 5"
+                                         " AND unreliable_astrometry = 'false'"}
 # Columns requested from Vizier for the Gaia catalogs: the catalog-epoch positions and
 # proper motions for propagation to the epoch of observation, and the epoch-2000.0
 # positions which cross_match() uses
@@ -214,6 +227,69 @@ def get_vizier_catalog_table(ra, dec, set_width, set_height, cat_name="UCAC4", s
             cat_table = result[0]
         else:
             break
+
+    return cat_table, cat_name
+
+
+def get_gaia_archive_catalog_table(ra, dec, set_width, set_height, cat_name="GAIA-DR4", set_row_limit=10000, rmag_limit="<=18.0"):
+    """Pulls a Gaia catalog [cat_name] (one of GAIA_ARCHIVE_TABLES) from the ESA
+    Gaia archive for the box of <set_width> x <set_height> (e.g. '13.65m')
+    centered on <ra, dec> (degrees) with G magnitudes satisfying [rmag_limit]
+    (e.g. '<=18.0'). Only stars passing GAIA_ARCHIVE_QUALITY_CUTS are returned.
+    The arguments and the returned (table, cat_name) are those of
+    get_vizier_catalog_table(), and the table has the Vizier column names and
+    units which propagate_gaia_positions() needs. [set_row_limit] is unused as
+    the archive's asynchronous jobs are not truncated.
+    A ConnectionError is raised if the archive cannot be reached or the query fails."""
+
+    if cat_name not in GAIA_ARCHIVE_TABLES:
+        raise ValueError("{} is not available from the ESA Gaia archive (not one of {})".format(cat_name, ', '.join(GAIA_ARCHIVE_TABLES)))
+    mag_match = re.fullmatch(r"\s*(<=|>=|<|>|=)?\s*(-?\d+(?:\.\d*)?)\s*", rmag_limit)
+    if mag_match is None:
+        raise ValueError("Cannot translate magnitude limit '{}' for the ESA Gaia archive".format(rmag_limit))
+    mag_operator = mag_match.group(1) or '='
+    mag_value = float(mag_match.group(2))
+    half_width = Angle(set_width) / 2.0
+    half_height = Angle(set_height) / 2.0
+
+    # CIRCLE regions return in a few seconds where BOX and POLYGON regions hit the archive's
+    # 60s timeout, so query the cone that encloses the box and trim to the box afterwards
+    radius = np.hypot(half_width.deg, half_height.deg)
+    query = ("SELECT {columns}, phot_g_mean_flux, phot_g_mean_flux_error FROM {table}"
+             " WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', {ra:.6f}, {dec:.6f}, {radius:.6f}))"
+             " AND phot_g_mean_mag {mag_operator} {mag_value}"
+             " AND {quality_cuts}").format(columns=', '.join(GAIA_ARCHIVE_COLUMNS), table=GAIA_ARCHIVE_TABLES[cat_name],
+                                           ra=ra, dec=dec, radius=radius, mag_operator=mag_operator, mag_value=mag_value,
+                                           quality_cuts=GAIA_ARCHIVE_QUALITY_CUTS[cat_name])
+    try:
+        # Importing astroquery.gaia contacts the archive, so it is not done at module level
+        # where an archive outage could stop this module loading
+        from astroquery.gaia import Gaia
+
+        # launch_job() silently truncates the answer at 2000 rows
+        result = Gaia.launch_job_async(query).get_results()
+    except Exception as e:
+        # astroquery raises a SystemError for a job that failed on the server (e.g. a timeout
+        # in a very dense field), a requests HTTPError for a rejected query and OSErrors for
+        # connection problems
+        raise ConnectionError("Could not get {} from the ESA Gaia archive ({}: {}) for a {:.4f} deg radius cone at {:.5f}, {:+.5f}".format(
+            cat_name, e.__class__.__name__, e, radius, ra, dec)) from e
+
+    center = coord.SkyCoord(ra, dec, unit=(u.deg, u.deg), frame='icrs')
+    stars = coord.SkyCoord(np.asarray(result['ra'], dtype=float), np.asarray(result['dec'], dtype=float), unit=(u.deg, u.deg), frame='icrs')
+    ra_offsets, dec_offsets = center.spherical_offsets_to(stars)
+    in_box = (np.abs(ra_offsets) <= half_width) & (np.abs(dec_offsets) <= half_height)
+    logger.info("%d of %d %s stars in the cone are inside the %s x %s box", int(np.sum(in_box)), len(result), cat_name, set_width, set_height)
+    result = result[in_box]
+
+    cat_table = Table()
+    for archive_column, vizier_column in GAIA_ARCHIVE_COLUMNS.items():
+        cat_table[vizier_column] = result[archive_column]
+    # Magnitude error from the flux error alone (no zeropoint uncertainty term)
+    cat_table['e_Gmag'] = 2.5 / log(10) * np.ma.asarray(result['phot_g_mean_flux_error'], dtype=float) / np.ma.asarray(result['phot_g_mean_flux'], dtype=float)
+    cat_table['e_Gmag'].unit = u.mag
+    # The duplicated_source flag is not in the DR4 gaia_source table
+    cat_table['Dup'] = np.zeros(len(cat_table), dtype='u1')
 
     return cat_table, cat_name
 
@@ -701,7 +777,10 @@ def get_reference_catalog(dest_dir, ra, dec, set_width, set_height, cat_name="GA
         ref_height = "{:.4f}{}".format(ref_height, units)
     except ValueError:
         ref_height = set_height
-    cat_table, final_cat_name = get_vizier_catalog_table(ra, dec, ref_width, ref_height, cat_name, set_row_limit, rmag_limit)
+    if cat_name in GAIA_ARCHIVE_TABLES:
+        cat_table, final_cat_name = get_gaia_archive_catalog_table(ra, dec, ref_width, ref_height, cat_name, set_row_limit, rmag_limit)
+    else:
+        cat_table, final_cat_name = get_vizier_catalog_table(ra, dec, ref_width, ref_height, cat_name, set_row_limit, rmag_limit)
 
     # Rewrite name of catalog to include position, size and epoch
     refcat = "{}_{ra:.2f}{dec:+.2f}_{width}x{height}_{epoch:.4f}.cat".format(cat_name, ra=ra, dec=dec, width=ref_width, height=ref_height, epoch=epoch_jyear)
@@ -709,6 +788,9 @@ def get_reference_catalog(dest_dir, ra, dec, set_width, set_height, cat_name="GA
 
     if final_cat_name != cat_name:
         logger.warning("Did not get catalog type that was expected ({} vs {})".format(final_cat_name, cat_name))
+        refcat = None
+    elif len(cat_table) == 0:
+        logger.warning("No {} stars found for {}".format(cat_name, os.path.basename(refcat)))
         refcat = None
     else:
         ref_table = propagate_gaia_positions(cat_table, epoch_jyear, GAIA_CATALOG_EPOCHS[cat_name])

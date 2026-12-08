@@ -23,7 +23,7 @@ import random
 import shutil
 import stat
 
-from mock import patch
+from mock import patch, MagicMock
 from django.test import TestCase, SimpleTestCase, tag
 from django.forms.models import model_to_dict
 from astropy.io import fits
@@ -1031,6 +1031,207 @@ class TestVizierFailover(SimpleTestCase):
         self.assertEqual((self.servers[-1], 'I/317'), self.calls[-1])
 
 
+class TestGetGaiaArchiveCatalogTable(SimpleTestCase):
+    """get_gaia_archive_catalog_table() with the ESA Gaia archive mocked (apart
+    from the one network test)"""
+
+    def setUp(self):
+        self.ra = 228.33
+        self.dec = 38.40
+        # A 12'x6' box has half-sizes of 0.1 and 0.05 deg and is enclosed by a 0.111803 deg cone
+        self.width = '12m'
+        self.height = '6m'
+        self.expected_columns = ['RA_ICRS', 'DE_ICRS', 'e_RA_ICRS', 'e_DE_ICRS', 'pmRA', 'pmDE', 'e_pmRA', 'e_pmDE', 'Gmag', 'e_Gmag', 'Dup']
+
+    def make_result(self, num_rows=5):
+        """Archive answer for the cone. The offsets on the sky (deg) from the center
+        of the stars are: (0, 0), (+0.09, 0), (+0.105, 0), (0, +0.06) and
+        (-0.095, -0.045), so the 3rd and 4th are inside the cone but outside the box.
+        The 2nd is further than the box half-width from the center in RA itself"""
+        cos_dec = cos(radians(self.dec))
+        offsets = [(0.0, 0.0), (0.09, 0.0), (0.105, 0.0), (0.0, 0.06), (-0.095, -0.045)][:num_rows]
+        table = Table(masked=True)
+        table['ra'] = [(self.ra + d_ra / cos_dec) % 360.0 for d_ra, d_dec in offsets] * u.deg
+        table['dec'] = [self.dec + d_dec for d_ra, d_dec in offsets] * u.deg
+        table['ra_error'] = array([0.02, 0.03, 0.04, 0.05, 0.06][:num_rows], dtype='f4') * u.mas
+        table['dec_error'] = array([0.03, 0.04, 0.05, 0.06, 0.07][:num_rows], dtype='f4') * u.mas
+        table['pmra'] = [-10.0, 5.0, 0.5, 1.5, -2.5][:num_rows] * u.mas / u.yr
+        table['pmdec'] = [3.0, -6.0, 1.0, 2.0, 4.0][:num_rows] * u.mas / u.yr
+        table['pmra_error'] = array([0.02, 0.03, 0.04, 0.05, 0.06][:num_rows], dtype='f4') * u.mas / u.yr
+        table['pmdec_error'] = array([0.03, 0.04, 0.05, 0.06, 0.07][:num_rows], dtype='f4') * u.mas / u.yr
+        table['phot_g_mean_mag'] = array([15.0, 16.0, 17.0, 17.5, 17.9][:num_rows], dtype='f4') * u.mag
+        table['phot_g_mean_flux'] = [20000.0, 8000.0, 3000.0, 2000.0, 1000.0][:num_rows] * u.electron / u.s
+        table['phot_g_mean_flux_error'] = array([20.0, 16.0, 9.0, 8.0, 5.0][:num_rows], dtype='f4') * u.electron / u.s
+        return table
+
+    def fetch(self, response, **kwargs):
+        """Call get_gaia_archive_catalog_table() with astroquery.gaia replaced by a
+        mock (so the import does not contact the archive) which answers with
+        <response> (raised if it is an exception). The mock Gaia object is
+        kept in self.gaia"""
+        self.gaia = MagicMock()
+        if isinstance(response, Exception):
+            self.gaia.launch_job_async.return_value.get_results.side_effect = response
+        else:
+            self.gaia.launch_job_async.return_value.get_results.return_value = response
+        with patch.dict('sys.modules', {'astroquery.gaia': MagicMock(Gaia=self.gaia)}):
+            return get_gaia_archive_catalog_table(self.ra, self.dec, self.width, self.height, **kwargs)
+
+    def query(self):
+        return self.gaia.launch_job_async.call_args[0][0]
+
+    def test_query(self):
+        expected_query = ("SELECT ra, dec, ra_error, dec_error, pmra, pmdec, pmra_error, pmdec_error, phot_g_mean_mag,"
+                          " phot_g_mean_flux, phot_g_mean_flux_error FROM gaiadr4.gaia_source"
+                          " WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', 228.330000, 38.400000, 0.111803))"
+                          " AND phot_g_mean_mag <= 18.0"
+                          " AND pmra IS NOT NULL AND astrometric_gof_al < 8 AND astrometric_sigma5d_max < 5"
+                          " AND unreliable_astrometry = 'false'")
+
+        _, cat_name = self.fetch(self.make_result())
+
+        self.assertEqual('GAIA-DR4', cat_name)
+        self.assertEqual(1, self.gaia.launch_job_async.call_count)
+        self.assertEqual(expected_query, self.query())
+
+    def test_query_width_and_height_units(self):
+        self.width = '0.2d'
+        self.height = '360s'
+
+        self.fetch(self.make_result())
+
+        self.assertIn("CIRCLE('ICRS', 228.330000, 38.400000, 0.111803)", self.query())
+
+    def test_query_magnitude_limits(self):
+        for rmag_limit, expected_condition in (('<20.5', ' AND phot_g_mean_mag < 20.5 AND '),
+                                               (' <= 16 ', ' AND phot_g_mean_mag <= 16.0 AND '),
+                                               ('>=12.5', ' AND phot_g_mean_mag >= 12.5 AND ')):
+            self.fetch(self.make_result(), rmag_limit=rmag_limit)
+
+            self.assertIn(expected_condition, self.query())
+
+    def test_bad_magnitude_limit_raises(self):
+        for rmag_limit in ('10..18', '<=18.0 OR 1=1', 'faint', ''):
+            with self.assertRaises(ValueError):
+                self.fetch(self.make_result(), rmag_limit=rmag_limit)
+
+            self.gaia.launch_job_async.assert_not_called()
+
+    def test_unsupported_catalog_raises(self):
+        with self.assertRaises(ValueError):
+            self.fetch(self.make_result(), cat_name='GAIA-DR3')
+
+        self.gaia.launch_job_async.assert_not_called()
+
+    def test_columns_and_units(self):
+        expected_units = [u.deg, u.deg, u.mas, u.mas, u.mas / u.yr, u.mas / u.yr, u.mas / u.yr, u.mas / u.yr, u.mag, u.mag, None]
+
+        cat_table, _ = self.fetch(self.make_result(1))
+
+        self.assertEqual(self.expected_columns, cat_table.colnames)
+        self.assertEqual(expected_units, [cat_table[column].unit for column in cat_table.colnames])
+        self.assertEqual(1, len(cat_table))
+        row = cat_table[0]
+        self.assertAlmostEqual(self.ra, row['RA_ICRS'], 9)
+        self.assertAlmostEqual(self.dec, row['DE_ICRS'], 9)
+        self.assertAlmostEqual(0.02, row['e_RA_ICRS'], 6)
+        self.assertAlmostEqual(0.03, row['e_DE_ICRS'], 6)
+        self.assertAlmostEqual(-10.0, row['pmRA'], 9)
+        self.assertAlmostEqual(3.0, row['pmDE'], 9)
+        self.assertAlmostEqual(0.02, row['e_pmRA'], 6)
+        self.assertAlmostEqual(0.03, row['e_pmDE'], 6)
+        self.assertAlmostEqual(15.0, row['Gmag'], 6)
+        self.assertEqual(0, row['Dup'])
+
+    def test_magnitude_error_from_flux(self):
+        # 2.5 / ln(10) * flux error / flux
+        expected_e_gmag = [1.0857362e-3, 2.1714724e-3, 5.4286810e-3]
+
+        cat_table, _ = self.fetch(self.make_result())
+
+        assert_allclose(expected_e_gmag, cat_table['e_Gmag'], rtol=1e-6)
+
+    def test_trimmed_to_box(self):
+        cos_dec = cos(radians(self.dec))
+        expected_ra = [self.ra, self.ra + 0.09 / cos_dec, self.ra - 0.095 / cos_dec]
+        expected_dec = [self.dec, self.dec, self.dec - 0.045]
+
+        cat_table, _ = self.fetch(self.make_result())
+
+        self.assertEqual(3, len(cat_table))
+        assert_allclose(expected_ra, cat_table['RA_ICRS'], rtol=1e-12)
+        assert_allclose(expected_dec, cat_table['DE_ICRS'], rtol=1e-12)
+        assert_allclose([15.0, 16.0, 17.9], cat_table['Gmag'], rtol=1e-6)
+
+    def test_trimmed_to_box_across_ra_zero(self):
+        self.ra = 0.01
+
+        cat_table, _ = self.fetch(self.make_result())
+
+        self.assertEqual(3, len(cat_table))
+        assert_allclose([15.0, 16.0, 17.9], cat_table['Gmag'], rtol=1e-6)
+
+    def test_propagates_from_catalog_epoch(self):
+        cat_table, cat_name = self.fetch(self.make_result(1))
+
+        ref_table = propagate_gaia_positions(cat_table, 2027.5, GAIA_CATALOG_EPOCHS[cat_name])
+
+        self.assertAlmostEqual(self.ra - 10.0 * 10.0 / 3.6e6 / cos(radians(self.dec)), ref_table['ra'][0], 10)
+        self.assertAlmostEqual(self.dec + 3.0 * 10.0 / 3.6e6, ref_table['dec'][0], 10)
+        self.assertAlmostEqual(sqrt(0.02**2 + (0.02 * 10.0)**2) / 3.6e6, ref_table['e_ra'][0], 12)
+        self.assertAlmostEqual(15.0, ref_table['mag'][0], 6)
+        self.assertAlmostEqual(1.0857362e-3, ref_table['e_mag'][0], 9)
+
+    def test_empty_answer(self):
+        cat_table, cat_name = self.fetch(self.make_result(0))
+
+        self.assertEqual('GAIA-DR4', cat_name)
+        self.assertEqual(0, len(cat_table))
+        self.assertEqual(self.expected_columns, cat_table.colnames)
+
+    def test_failed_job_raises(self):
+        # astroquery raises this for an asynchronous job which ends in the ERROR phase
+        with self.assertRaises(ConnectionError) as cm:
+            self.fetch(SystemError("Query timeout"))
+
+        self.assertIn('Could not get GAIA-DR4 from the ESA Gaia archive (SystemError: Query timeout)', str(cm.exception))
+        self.assertIn('0.1118 deg radius cone at 228.33000, +38.40000', str(cm.exception))
+
+    def test_timeout_raises(self):
+        with self.assertRaises(ConnectionError) as cm:
+            self.fetch(TimeoutError("timed out"))
+
+        self.assertIn('ESA Gaia archive (TimeoutError: timed out)', str(cm.exception))
+
+    def test_launch_failure_raises(self):
+        from requests.exceptions import HTTPError
+        self.gaia = MagicMock()
+        self.gaia.launch_job_async.side_effect = HTTPError("Error 500:")
+
+        with patch.dict('sys.modules', {'astroquery.gaia': MagicMock(Gaia=self.gaia)}), \
+                self.assertRaises(ConnectionError) as cm:
+            get_gaia_archive_catalog_table(self.ra, self.dec, self.width, self.height)
+
+        self.assertIn('ESA Gaia archive (HTTPError: Error 500:)', str(cm.exception))
+
+    @tag('network')
+    def test_fetch_from_archive(self):
+        half_size = 13.65 / 60.0 / 2.0
+        self.ra = 228.33284875
+        self.dec = 38.395874166666665
+
+        cat_table, cat_name = get_gaia_archive_catalog_table(self.ra, self.dec, '13.65m', '13.65m')
+
+        self.assertEqual('GAIA-DR4', cat_name)
+        self.assertEqual(self.expected_columns, cat_table.colnames)
+        self.assertEqual(45, len(cat_table))
+        self.assertLessEqual(cat_table['Gmag'].max(), 18.0)
+        self.assertLessEqual(abs(cat_table['DE_ICRS'] - self.dec).max(), half_size)
+        self.assertLessEqual(abs(cat_table['RA_ICRS'] - self.ra).max() * cos(radians(self.dec)), half_size * 1.01)
+        self.assertEqual(0, cat_table['Dup'].sum())
+        self.assertTrue((cat_table['e_Gmag'] > 0).all())
+
+
 class TestGetReferenceCatalog(TestCase):
 
     def setUp(self):
@@ -1254,6 +1455,65 @@ class TestGetReferenceCatalog(TestCase):
 
         with self.assertRaises(ValueError):
             get_reference_catalog(self.temp_dir, 122.5, -57.75, '26.5m', '26.5m', cat_name="UCAC4", epoch=self.epoch)
+
+
+    @patch('photometrics.catalog_subs.get_vizier_catalog_table')
+    @patch('photometrics.catalog_subs.get_gaia_archive_catalog_table', side_effect=mock_get_vizier_catalog_table)
+    def test_GAIA_DR4_from_archive(self, mock_archive, mock_vizier):
+
+        expected_refcat = os.path.join(self.temp_dir, 'GAIA-DR4_122.50-57.75_39.7500mx39.7500m_2026.5271.cat')
+
+        refcat, num_ref_srcs = get_reference_catalog(self.temp_dir, 122.5, -57.75, '26.5m', '26.5m', cat_name="GAIA-DR4", rmag_limit="<=20.5", epoch=self.epoch)
+
+        self.assertEqual(expected_refcat, refcat)
+        self.assertEqual(2, num_ref_srcs)
+        self.assertTrue(os.path.exists(expected_refcat))
+        mock_archive.assert_called_once_with(122.5, -57.75, '39.7500m', '39.7500m', 'GAIA-DR4', 10000, '<=20.5')
+        mock_vizier.assert_not_called()
+
+    @patch('photometrics.catalog_subs.get_gaia_archive_catalog_table', side_effect=mock_get_vizier_catalog_table)
+    def test_GAIA_DR4_propagated_from_2017_5(self, mock_archive):
+
+        ra = 122.5
+        dec = -57.75
+        refcat, _ = get_reference_catalog(self.temp_dir, ra, dec, '26.5m', '26.5m', cat_name="GAIA-DR4", epoch=self.epoch)
+
+        mock_table, _ = mock_get_vizier_catalog_table(ra, dec, '26.5m', '26.5m')
+        dt = self.epoch_jyear - 2017.5
+        with fits.open(refcat) as hdulist:
+            ldac_table = hdulist[2].data
+            self.assertEqual(2, len(ldac_table))
+            for row, mock_row in zip(ldac_table, mock_table):
+                expected_ra = mock_row['RA_ICRS'] + mock_row['pmRA'] * dt / 3.6e6 / cos(radians(mock_row['DE_ICRS']))
+                expected_dec = mock_row['DE_ICRS'] + mock_row['pmDE'] * dt / 3.6e6
+                self.assertAlmostEqual(expected_ra, row['XWIN_WORLD'], 9)
+                self.assertAlmostEqual(expected_dec, row['YWIN_WORLD'], 9)
+                self.assertAlmostEqual(self.epoch_jyear, row['OBSDATE'], 7)
+
+    @patch('photometrics.catalog_subs.get_gaia_archive_catalog_table', side_effect=mock_get_vizier_catalog_table)
+    def test_GAIA_DR4_ignores_cached_GAIA_DR3(self, mock_archive):
+
+        dr3_refcat = os.path.join(self.temp_dir, 'GAIA-DR3_122.50-57.75_39.7500mx39.7500m_2026.5271.cat')
+        expected_refcat = os.path.join(self.temp_dir, 'GAIA-DR4_122.50-57.75_39.7500mx39.7500m_2026.5271.cat')
+
+        self.touch(dr3_refcat)
+        refcat, num_ref_srcs = get_reference_catalog(self.temp_dir, 122.5, -57.75, '26.5m', '26.5m', cat_name="GAIA-DR4", epoch=self.epoch)
+
+        self.assertEqual(expected_refcat, refcat)
+        self.assertEqual(2, num_ref_srcs)
+        self.assertEqual(1, mock_archive.call_count)
+
+    @patch('photometrics.catalog_subs.get_gaia_archive_catalog_table')
+    def test_GAIA_DR4_no_stars(self, mock_archive):
+
+        mock_table, _ = mock_get_vizier_catalog_table(122.5, -57.75, '26.5m', '26.5m')
+        mock_archive.return_value = (mock_table[:0], 'GAIA-DR4')
+
+        refcat, num_ref_srcs = get_reference_catalog(self.temp_dir, 122.5, -57.75, '26.5m', '26.5m', cat_name="GAIA-DR4", epoch=self.epoch)
+
+        self.assertIsNone(refcat)
+        self.assertIsNone(num_ref_srcs)
+        self.assertEqual([], glob(os.path.join(self.temp_dir, '*')))
 
 
 class TestExistingCatalogCoverage(TestCase):
