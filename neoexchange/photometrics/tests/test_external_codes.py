@@ -1842,6 +1842,28 @@ class TestUpdateFITSWCS(TestCase):
             self.assertEqual(2026.5271, hdulist[0].header['WCSREPOC'])
 
 
+    def test_update_FITS_WCS_GAIA_DR4(self):
+
+        xml_file = os.path.join(self.test_dir, 'scamp_dr4.xml')
+        with open(self.test_externcat_TPV_xml, 'r') as fp:
+            xml_text = fp.read()
+        xml_text = xml_text.replace('GAIA-DR2_228.33+38.40_43.3488mx29.0321m.cat', 'GAIA-DR4_228.33+38.40_43.3488mx29.0321m_2026.5271.cat')
+        with open(xml_file, 'w') as fp:
+            fp.write(xml_text)
+
+        status, new_header = updateFITSWCS(self.test_banzai_file, self.test_externscamp_TPV_headfile, xml_file, self.banzai_file_output)
+
+        self.assertEqual(status, 0)
+        self.assertEqual('GAIA-DR4_228.33+38.40_43.3488mx29.0321m_2026.5271.cat', new_header['WCSRFCAT'])
+        # Fetched from the ESA Gaia archive, not Vizier at CDS
+        self.assertEqual('GAIA-DR4@ESA', new_header['WCCATTYP'])
+        self.assertEqual(2026.5271, new_header['WCSREPOC'])
+        # The file on disk must read back as a fit against GAIA-DR4 at that epoch
+        header, _ = get_header(self.banzai_file_output)
+        self.assertEqual('GAIA-DR4', header['astrometric_catalog'])
+        self.assertEqual(2026.5271, header['astrometric_epoch'])
+
+
 class TestUpdateFITScalib(TestCase):
 
     def setUp(self):
@@ -2187,6 +2209,26 @@ class TestGetSCAMPXMLInfo(SimpleTestCase):
                 self.assertAlmostEqual(expected_results[key], results[key], 5)
             else:
                 self.assertEqual(expected_results[key], results[key], "Failure on " + key)
+
+
+    def test_read_extern_cat_GAIA_DR4(self):
+
+        # GAIA-DR4 comes from the ESA Gaia archive, not Vizier at CDS
+        test_dir = tempfile.mkdtemp(prefix='tmp_neox_')
+        xml_file = os.path.join(test_dir, 'scamp_dr4.xml')
+        with open(self.test_externcat_tpv_xml, 'r') as fp:
+            xml_text = fp.read()
+        xml_text = xml_text.replace('GAIA-DR2_228.33+38.40_43.3488mx29.0321m.cat', 'GAIA-DR4_228.33+38.40_43.3488mx29.0321m_2026.5271.cat')
+        with open(xml_file, 'w') as fp:
+            fp.write(xml_text)
+
+        results = get_scamp_xml_info(xml_file)
+        shutil.rmtree(test_dir, ignore_errors=True)
+
+        self.assertEqual('GAIA-DR4_228.33+38.40_43.3488mx29.0321m_2026.5271.cat', results['wcs_refcat'])
+        self.assertEqual(2026.5271, results['wcs_refcat_epoch'])
+        self.assertEqual('GAIA-DR4@ESA', results['wcs_cattype'])
+        self.assertEqual(103, results['num_match'])
 
 
 class TestReadMTDSFile(TestCase):

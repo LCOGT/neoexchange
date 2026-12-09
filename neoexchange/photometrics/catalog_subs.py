@@ -540,13 +540,25 @@ def propagate_gaia_positions(table, epoch_jyear, cat_epoch, missing_pm_error=MIS
     return new_table
 
 
-def write_ldac(table, output_file, obsdate):
+def reference_catalog_service(cat_name):
+    """Return where the reference catalog <cat_name> is fetched from, as a tuple
+    of the short name which follows the '@' in the WCCATTYP header keyword and a
+    description: ('ESA', 'the ESA Gaia archive') for the catalogs in
+    GAIA_ARCHIVE_TABLES and ('CDS', 'Vizier') for all others."""
+
+    if cat_name in GAIA_ARCHIVE_TABLES:
+        return 'ESA', 'the ESA Gaia archive'
+    return 'CDS', 'Vizier'
+
+
+def write_ldac(table, output_file, obsdate, source='Vizier'):
     """
     write out a reference catalog table in new FITS_LDAC file (mainly for use in SCAMP)
     input: <table>, an Astropy Table with columns ra, dec, e_ra, e_dec (all in degrees),
                mag, e_mag (e.g. from propagate_gaia_positions()),
            <output_file>, filename to write out,
            <obsdate>, the epoch (Julian years) of the positions, written to the OBSDATE column
+           [source], the service the table was obtained through, recorded in the file's header
     return: number of sources written to file
     """
 
@@ -555,7 +567,7 @@ def write_ldac(table, output_file, obsdate):
 
     # create header table
     hdr_col = fits.Column(name='Field Header Card', format='1680A',
-                          array=["obtained through Vizier, positions at epoch {:.4f}".format(obsdate)])
+                          array=["obtained through {}, positions at epoch {:.4f}".format(source, obsdate)])
     hdrhdu = fits.BinTableHDU.from_columns(fits.ColDefs([hdr_col]))
     hdrhdu.header['EXTNAME'] = 'LDAC_IMHEAD'
     # hdrhdu.header['TDIM1'] = ('(80, 36)') # remove?
@@ -794,7 +806,7 @@ def get_reference_catalog(dest_dir, ra, dec, set_width, set_height, cat_name="GA
         refcat = None
     else:
         ref_table = propagate_gaia_positions(cat_table, epoch_jyear, GAIA_CATALOG_EPOCHS[cat_name])
-        num_sources = write_ldac(ref_table, refcat, epoch_jyear)
+        num_sources = write_ldac(ref_table, refcat, epoch_jyear, source=reference_catalog_service(cat_name)[1])
     return refcat, num_sources
 
 

@@ -1382,6 +1382,7 @@ class TestGetReferenceCatalog(TestCase):
         dt = self.epoch_jyear - 2015.5
         with fits.open(refcat) as hdulist:
             self.assertEqual('LDAC_IMHEAD', hdulist[1].header['EXTNAME'])
+            self.assertEqual('obtained through Vizier, positions at epoch 2026.5271', hdulist[1].data['Field Header Card'][0])
             self.assertEqual('LDAC_OBJECTS', hdulist[2].header['EXTNAME'])
             ldac_table = hdulist[2].data
             self.assertEqual(2, len(ldac_table))
@@ -1470,6 +1471,8 @@ class TestGetReferenceCatalog(TestCase):
         self.assertTrue(os.path.exists(expected_refcat))
         mock_archive.assert_called_once_with(122.5, -57.75, '39.7500m', '39.7500m', 'GAIA-DR4', 10000, '<=20.5')
         mock_vizier.assert_not_called()
+        with fits.open(refcat) as hdulist:
+            self.assertEqual('obtained through the ESA Gaia archive, positions at epoch 2026.5271', hdulist[1].data['Field Header Card'][0])
 
     @patch('photometrics.catalog_subs.get_gaia_archive_catalog_table', side_effect=mock_get_vizier_catalog_table)
     def test_GAIA_DR4_propagated_from_2017_5(self, mock_archive):
@@ -1920,7 +1923,7 @@ class TestWriteLDAC(SimpleTestCase):
         with fits.open(output_file) as hdulist:
             self.assertEqual(3, len(hdulist))
             self.assertEqual('LDAC_IMHEAD', hdulist[1].header['EXTNAME'])
-            self.assertIn('epoch 2026.5271', hdulist[1].data['Field Header Card'][0])
+            self.assertEqual('obtained through Vizier, positions at epoch 2026.5271', hdulist[1].data['Field Header Card'][0])
             self.assertEqual('LDAC_OBJECTS', hdulist[2].header['EXTNAME'])
             self.assertEqual(['XWIN_WORLD', 'YWIN_WORLD', 'ERRAWIN_WORLD', 'ERRBWIN_WORLD', 'MAG', 'MAGERR', 'OBSDATE'],
                              hdulist[2].columns.names)
@@ -1932,6 +1935,26 @@ class TestWriteLDAC(SimpleTestCase):
             assert_allclose([1.0e-6, 2.0e-6], data['ERRAWIN_WORLD'], rtol=1e-6)
             assert_allclose([15.5, 16.5], data['MAG'])
             assert_allclose([2026.5271, 2026.5271], data['OBSDATE'])
+
+
+    def test_source(self):
+        output_file = os.path.join(self.temp_dir, 'GAIA-DR4_test.cat')
+
+        num_sources = write_ldac(self.table, output_file, 2026.5271, source='the ESA Gaia archive')
+
+        self.assertEqual(2, num_sources)
+        with fits.open(output_file) as hdulist:
+            self.assertEqual('obtained through the ESA Gaia archive, positions at epoch 2026.5271', hdulist[1].data['Field Header Card'][0])
+
+
+class TestReferenceCatalogService(SimpleTestCase):
+
+    def test_esa_gaia_archive(self):
+        self.assertEqual(('ESA', 'the ESA Gaia archive'), reference_catalog_service('GAIA-DR4'))
+
+    def test_vizier(self):
+        for cat_name in ('GAIA-DR3', 'GAIA-EDR3', 'GAIA-DR2', 'UCAC4', 'PPMXL'):
+            self.assertEqual(('CDS', 'Vizier'), reference_catalog_service(cat_name), msg=cat_name)
 
 
 class FITSUnitTest(TestCase):
@@ -2521,6 +2544,15 @@ class TestConvertValues(FITSUnitTest):
         expected_value = 'UCAC3'
 
         value = convert_value('astrometric_catalog' , 'UCAC3@CDS ')
+
+        self.assertEqual(expected_value, value)
+
+
+    def test_astrometric_catalog_from_esa(self):
+
+        expected_value = 'GAIA-DR4'
+
+        value = convert_value('astrometric_catalog' , 'GAIA-DR4@ESA')
 
         self.assertEqual(expected_value, value)
 

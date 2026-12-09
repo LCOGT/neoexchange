@@ -53,6 +53,7 @@ from photometrics.catalog_subs import (
     open_fits_catalog,
     read_sextractor_apertures,
     refcat_epoch_from_name,
+    reference_catalog_service,
     swope_ldac_catalog_mapping,
 )
 from photometrics.image_subs import (
@@ -1487,7 +1488,7 @@ def get_scamp_xml_info(scamp_xml_file):
              'num_refstars' : fields_table.array['NDetect'].data[0],
              'wcs_refcat'   : wcs_refcat_name,
              'wcs_refcat_epoch' : wcs_refcat_epoch,
-             'wcs_cattype'  : "%s@CDS" % reference_catalog.upper(),
+             'wcs_cattype'  : "%s@%s" % (reference_catalog.upper(), reference_catalog_service(reference_catalog.upper())[0]),
              'wcs_imagecat' : wcs_imagecat_name,
              'pixel_scale'  : fields_table.array['Pixel_Scale'].data[0].mean(),
              'as_contrast'  : as_contrast,
