@@ -105,7 +105,11 @@ def call_cross_match_and_zeropoint(catfile, std_zeropoint_tolerance=0.1, cat_nam
         header, table = (catfile[0], catfile[1])
 
     start = time.time()
-    cat_table, cat_name = get_vizier_catalog_table(header['field_center_ra'], header['field_center_dec'], header['field_width'], header['field_height'], cat_name, set_row_limit, rmag_limit)
+    if cat_name in GAIA_ARCHIVE_TABLES:
+        get_catalog_table = get_gaia_archive_catalog_table
+    else:
+        get_catalog_table = get_vizier_catalog_table
+    cat_table, cat_name = get_catalog_table(header['field_center_ra'], header['field_center_dec'], header['field_width'], header['field_height'], cat_name, set_row_limit, rmag_limit)
     end = time.time()
     logger.debug("TIME: get_vizier_catalog took {:.1f} seconds".format(end-start))
 
@@ -237,8 +241,9 @@ def get_gaia_archive_catalog_table(ra, dec, set_width, set_height, cat_name="GAI
     centered on <ra, dec> (degrees) with G magnitudes satisfying [rmag_limit]
     (e.g. '<=18.0'). Only stars passing GAIA_ARCHIVE_QUALITY_CUTS are returned.
     The arguments and the returned (table, cat_name) are those of
-    get_vizier_catalog_table(), and the table has the Vizier column names and
-    units which propagate_gaia_positions() needs. [set_row_limit] is unused as
+    get_vizier_catalog_table(), and the table has the Vizier columns and units
+    (GAIA_VIZIER_COLUMNS) which propagate_gaia_positions() and cross_match()
+    need, with the epoch 2000.0 positions computed here. [set_row_limit] is unused as
     the archive's asynchronous jobs are not truncated.
     A ConnectionError is raised if the archive cannot be reached or the query fails."""
 
@@ -290,8 +295,15 @@ def get_gaia_archive_catalog_table(ra, dec, set_width, set_height, cat_name="GAI
     cat_table['e_Gmag'].unit = u.mag
     # The duplicated_source flag is not in the DR4 gaia_source table
     cat_table['Dup'] = np.zeros(len(cat_table), dtype='u1')
+    # The archive has no epoch 2000.0 positions: add the ones Vizier adds to its Gaia tables,
+    # which cross_match() uses
+    j2000_table = propagate_gaia_positions(cat_table, 2000.0, GAIA_CATALOG_EPOCHS[cat_name])
+    cat_table['RAJ2000'] = j2000_table['ra']
+    cat_table['DEJ2000'] = j2000_table['dec']
+    cat_table['e_RAJ2000'] = j2000_table['e_ra'].to(u.mas)
+    cat_table['e_DEJ2000'] = j2000_table['e_dec'].to(u.mas)
 
-    return cat_table, cat_name
+    return cat_table[GAIA_VIZIER_COLUMNS], cat_name
 
 
 def cross_match(FITS_table, cat_table, cat_name="UCAC4", cross_match_diff_threshold=0.001):
@@ -331,7 +343,7 @@ def cross_match(FITS_table, cat_table, cat_name="UCAC4", cross_match_diff_thresh
             rmag_table_1 = table_1['Gmag']
             rmag_err_table_1 = table_1['e_Gmag']
             flags_table_1 = table_1['Dup']
-        elif "GAIA-DR3" in cat_name:
+        elif "GAIA-DR3" in cat_name or "GAIA-DR4" in cat_name:
             # Separate from DR2 (for now) in case of switch from Gmag to BPmag
             rmag_table_1 = table_1['Gmag']
             rmag_err_table_1 = table_1['e_Gmag']
@@ -360,7 +372,7 @@ def cross_match(FITS_table, cat_table, cat_name="UCAC4", cross_match_diff_thresh
             rmag_table_2 = table_2['Gmag']
             rmag_err_table_2 = table_2['e_Gmag']
             flags_table_2 = table_2['Dup']
-        elif "GAIA-DR3" in cat_name:
+        elif "GAIA-DR3" in cat_name or "GAIA-DR4" in cat_name:
             rmag_table_2 = table_2['Gmag']
             rmag_err_table_2 = table_2['e_Gmag']
             flags_table_2 = table_2['Dup']

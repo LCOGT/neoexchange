@@ -708,6 +708,61 @@ class ZeropointUnitTest(TestCase):
         self.compare_tables(expected_cross_match_table, cross_match_table, 'r mag err', precision=2)
         self.compare_tables(expected_cross_match_table, cross_match_table, 'r mag diff')
 
+
+    def test_cross_match_GAIA_DR4_same_as_GAIA_DR3(self):
+        fits_table_data = [(299.303973, 35.20152, 15.1, 0),
+                           (299.828851, 34.99841, 15.2, 0),
+                           (299.291455, 35.242368, 15.3, 0),
+                           (299.510127, 34.960327, 15.5469999313, 0),
+                           (299.308515, 35.165529, 15.0059995651, 0),
+                           (299.709162, 35.218112, 13.3520002365, 0),
+                           (299.860889, 35.381485, 14.9130001068, 0)]
+        fits_table = Table(rows=fits_table_data, names=('obs_ra', 'obs_dec', 'obs_mag', 'flags'), dtype=('f8', 'f8', 'f8', 'i2'))
+        cat_table_data = [(299.291366, 35.242404, 14.3199996948, 3, 0),
+                          (299.304084, 35.201634, 13.8500003815, 5, 0),
+                          (299.480004, 34.965488, 14.3800001144, 3, 0),
+                          (299.308579, 35.165495, 14.8900003433, 2, 0),
+                          (299.828851, 34.998407, 14.5, 1, 0),
+                          (299.510143, 34.960303, 14.4499998093, 5, 0),
+                          (299.709139, 35.218109, 12.7700004578, 0, 0),
+                          (299.860871, 35.381474, 14.0799999237, 0, 0)]
+        cat_table = Table(rows=cat_table_data, names=('RAJ2000', 'DEJ2000', 'Gmag', 'e_Gmag', 'Dup'), dtype=('f8', 'f8', 'f8', 'f8', 'i2'))
+
+        # With the catalog longer, and then shorter, than the table of detections
+        for num_cat_rows, expected_num_matches in ((8, 7), (5, 4)):
+            dr3_table = cross_match(fits_table, cat_table[:num_cat_rows], cat_name='GAIA-DR3')
+            dr4_table = cross_match(fits_table, cat_table[:num_cat_rows], cat_name='GAIA-DR4')
+
+            self.assertEqual(expected_num_matches, len(dr4_table))
+            self.assertEqual(dr3_table.colnames, dr4_table.colnames)
+            for column in dr3_table.colnames:
+                assert_allclose(dr3_table[column], dr4_table[column], err_msg=column)
+
+    @patch('photometrics.catalog_subs.get_vizier_catalog_table')
+    @patch('photometrics.catalog_subs.get_gaia_archive_catalog_table')
+    def test_call_cross_match_and_zeropoint_with_GAIADR4(self, mock_archive, mock_vizier):
+        # GAIA-DR4 must be fetched from the ESA Gaia archive and matched on its epoch 2000.0 positions
+        positions = [(299.30, 35.20), (299.82, 35.00), (299.29, 35.24), (299.51, 34.96), (299.70, 35.22)]
+        gmags = [14.0, 14.5, 15.0, 15.5, 16.0]
+        header = {'field_center_ra': 299.55, 'field_center_dec': 35.10, 'field_width': '15.0m', 'field_height': '15.0m'}
+        table = Table({'obs_ra': [ra for ra, dec in positions], 'obs_dec': [dec for ra, dec in positions],
+                       'obs_mag': [gmag - 2.0 for gmag in gmags], 'flags': [0] * 5})
+        cat_table = Table({'RAJ2000': [ra + 2e-5 for ra, dec in positions], 'DEJ2000': [dec - 2e-5 for ra, dec in positions],
+                           'Gmag': gmags, 'e_Gmag': [0.002] * 5, 'Dup': [0] * 5})
+        mock_archive.return_value = (cat_table, 'GAIA-DR4')
+
+        results = call_cross_match_and_zeropoint((header, table), cat_name='GAIA-DR4', rmag_limit='<=18.0')
+        cross_match_table, avg_zeropoint, std_zeropoint, count, num_in_calc, cat_name = results[3:]
+
+        mock_archive.assert_called_once_with(299.55, 35.10, '15.0m', '15.0m', 'GAIA-DR4', 10000, '<=18.0')
+        mock_vizier.assert_not_called()
+        self.assertEqual('GAIA-DR4', cat_name)
+        self.assertEqual(5, len(cross_match_table))
+        self.assertAlmostEqual(2.0, avg_zeropoint, 7)
+        self.assertAlmostEqual(0.0, std_zeropoint, 7)
+        self.assertEqual(5, count)
+        self.assertEqual(5, num_in_calc)
+
     def test_get_zeropoint(self):
         # test zeropoint calculation
 
@@ -1041,7 +1096,8 @@ class TestGetGaiaArchiveCatalogTable(SimpleTestCase):
         # A 12'x6' box has half-sizes of 0.1 and 0.05 deg and is enclosed by a 0.111803 deg cone
         self.width = '12m'
         self.height = '6m'
-        self.expected_columns = ['RA_ICRS', 'DE_ICRS', 'e_RA_ICRS', 'e_DE_ICRS', 'pmRA', 'pmDE', 'e_pmRA', 'e_pmDE', 'Gmag', 'e_Gmag', 'Dup']
+        self.expected_columns = ['RA_ICRS', 'DE_ICRS', 'e_RA_ICRS', 'e_DE_ICRS', 'pmRA', 'pmDE', 'e_pmRA', 'e_pmDE',
+                                 'RAJ2000', 'DEJ2000', 'e_RAJ2000', 'e_DEJ2000', 'Gmag', 'e_Gmag', 'Dup']
 
     def make_result(self, num_rows=5):
         """Archive answer for the cone. The offsets on the sky (deg) from the center
@@ -1124,7 +1180,8 @@ class TestGetGaiaArchiveCatalogTable(SimpleTestCase):
         self.gaia.launch_job_async.assert_not_called()
 
     def test_columns_and_units(self):
-        expected_units = [u.deg, u.deg, u.mas, u.mas, u.mas / u.yr, u.mas / u.yr, u.mas / u.yr, u.mas / u.yr, u.mag, u.mag, None]
+        expected_units = [u.deg, u.deg, u.mas, u.mas, u.mas / u.yr, u.mas / u.yr, u.mas / u.yr, u.mas / u.yr,
+                          u.deg, u.deg, u.mas, u.mas, u.mag, u.mag, None]
 
         cat_table, _ = self.fetch(self.make_result(1))
 
@@ -1150,6 +1207,29 @@ class TestGetGaiaArchiveCatalogTable(SimpleTestCase):
         cat_table, _ = self.fetch(self.make_result())
 
         assert_allclose(expected_e_gmag, cat_table['e_Gmag'], rtol=1e-6)
+
+
+    def test_same_columns_as_vizier(self):
+        cat_table, _ = self.fetch(self.make_result())
+
+        self.assertEqual(GAIA_VIZIER_COLUMNS, cat_table.colnames)
+
+    def test_epoch_2000_positions(self):
+        # 17.5 years back from the GAIA-DR4 epoch with proper motions of (-10, +3) mas/yr
+        expected_ra = self.ra + 10.0 * 17.5 / 3.6e6 / cos(radians(self.dec))
+        expected_dec = self.dec - 3.0 * 17.5 / 3.6e6
+        expected_e_ra = sqrt(0.02**2 + (0.02 * 17.5)**2)
+        expected_e_dec = sqrt(0.03**2 + (0.03 * 17.5)**2)
+
+        cat_table, _ = self.fetch(self.make_result(1))
+
+        self.assertAlmostEqual(expected_ra, cat_table['RAJ2000'][0], 10)
+        self.assertAlmostEqual(expected_dec, cat_table['DEJ2000'][0], 10)
+        self.assertAlmostEqual(expected_e_ra, cat_table['e_RAJ2000'][0], 6)
+        self.assertAlmostEqual(expected_e_dec, cat_table['e_DEJ2000'][0], 6)
+        # The catalog epoch position is left alone
+        self.assertAlmostEqual(self.ra, cat_table['RA_ICRS'][0], 10)
+        self.assertAlmostEqual(self.dec, cat_table['DE_ICRS'][0], 10)
 
     def test_trimmed_to_box(self):
         cos_dec = cos(radians(self.dec))
