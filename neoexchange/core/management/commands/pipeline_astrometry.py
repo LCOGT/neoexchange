@@ -14,15 +14,15 @@ GNU General Public License for more details.
 """
 
 import os
+import tempfile
 from datetime import datetime
 from glob import glob
 from sys import exit
-import tempfile
 
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
 
 from core.views import check_catalog_and_refit, store_detections
-from photometrics.catalog_subs import store_catalog_sources, make_sext_file, extract_sci_image
+from photometrics.catalog_subs import extract_sci_image, make_sext_file, store_catalog_sources
 from photometrics.external_codes import make_pa_rate_dict, run_mtdlink
 
 
@@ -61,7 +61,7 @@ class Command(BaseCommand):
             else:
                 self.stdout.write("Found %d FITS files and %d catalogs" % ( len(fits_files), len(fits_catalogs)))
         else:
-            self.stdout.write("Could not open directory $s" % datadir)
+            self.stdout.write("Could not open directory %s" % datadir)
             fits_files, fits_catalogs = None, None
 
         return fits_files, fits_catalogs
@@ -101,7 +101,7 @@ class Command(BaseCommand):
             # Step 1: Determine if astrometric fit in catalog is good and
             # if not, refit using SExtractor and SCAMP.
             self.stdout.write("Processing %s" % catalog)
-            new_catalog_or_status, num_new_frames_created = check_catalog_and_refit(configs_dir, temp_dir, catalog, desired_catalog='GAIA-DR3')
+            new_catalog_or_status, _num_new_frames_created = check_catalog_and_refit(configs_dir, temp_dir, catalog, desired_catalog='GAIA-DR3')
 
             catalog_type = 'LCOGT'
             try:
@@ -151,16 +151,19 @@ class Command(BaseCommand):
                 # May change this to get pa and rate from compute_ephem later
                 pa_rate_dict = make_pa_rate_dict(float(options['pa']), float(options['deltapa']), float(options['minrate']), float(options['maxrate']))
 
-                retcode_or_cmdline = run_mtdlink(configs_dir, temp_dir, fits_file_list, len(fits_file_list), param_file, pa_rate_dict, catalog_type)
+                retcode = run_mtdlink(configs_dir, temp_dir, fits_file_list, len(fits_file_list), param_file, pa_rate_dict, catalog_type)
 
-                # Step 5: Read MTDLINK output file and create candidates in NEOexchange
-                mtds_file = os.path.join(temp_dir, fits_file_list[0].replace('.fits', '.mtds'))
-                if os.path.exists(mtds_file):
-                    num_cands_or_status = store_detections(mtds_file,dbg=False)
-                    if num_cands_or_status:
-                        self.stdout.write("Created %d Candidates" % num_cands_or_status)
+                if retcode != 0:
+                    self.stdout.write("Error running mtdlink (Error code= %d)" % retcode)
                 else:
-                    self.stdout.write("Cannot find the MTDS output file  %s" % mtds_file)
+                    # Step 5: Read MTDLINK output file and create candidates in NEOexchange
+                    mtds_file = os.path.join(temp_dir, fits_file_list[0].replace('.fits', '.mtds'))
+                    if os.path.exists(mtds_file):
+                        num_cands_or_status = store_detections(mtds_file, dbg=False)
+                        if num_cands_or_status:
+                            self.stdout.write("Created %d Candidates" % num_cands_or_status)
+                    else:
+                        self.stdout.write("Cannot find the MTDS output file  %s" % mtds_file)
             else:
                 self.stdout.write("No valid files to run mtdlink on (%s)" % fits_file_list)
         else:
