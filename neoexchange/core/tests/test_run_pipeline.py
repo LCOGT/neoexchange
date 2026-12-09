@@ -1,5 +1,10 @@
+import os
+import tempfile
 from io import StringIO
+from unittest.mock import patch
 
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase
 
 from core.models.async_process import ASYNC_STATUS_CREATED, ASYNC_STATUS_FAILED
@@ -48,3 +53,55 @@ class TestRunPipelineSummarize(TestCase):
 
         self.assertEqual(0, num_failures)
         self.assertNotIn('did not complete', self.stdout.getvalue())
+
+
+class TestRunPipelineCatalogs(TestCase):
+    """The astrometric and photometric reference catalogs given to run_pipeline
+    must reach the right pipeline steps"""
+
+    def setUp(self):
+        # Imported here, not at module level: see TestRunPipelineSummarize
+        from core.management.commands.run_pipeline import Command
+        from core.models import PipelineProcess
+
+        self.PipelineProcess = PipelineProcess
+        self.command = Command(stdout=StringIO())
+        self.temp_dir = tempfile.mkdtemp(prefix='tmp_neox_')
+        self.fits_file = os.path.join(self.temp_dir, 'cpt1m010-fa16-20220731-0146-e91.fits')
+
+    def tearDown(self):
+        os.rmdir(self.temp_dir)
+
+    def run_command(self, *args):
+        """Run the command on one frame without sending anything to dramatiq and
+        return the 'desired_catalog' input of each step created, in order"""
+        module = 'core.management.commands.run_pipeline'
+        with patch(module + '.determine_images_and_catalogs', return_value=([self.fits_file], [])), \
+                patch(module + '.run_pipeline'), patch(module + '.pipeline'), \
+                patch.object(self.command, 'wait_for_processes', return_value=0):
+            call_command(self.command, '--datadir', self.temp_dir, *args)
+        return [(pipe.identifier.split('__')[0], pipe.inputs_dict().get('desired_catalog'))
+                for pipe in self.PipelineProcess.objects.order_by('pk')]
+
+    def test_defaults(self):
+        catalogs = self.run_command()
+
+        # proc-prepare has no catalog input; the first proc-extract (of the e91 frame) keeps its default
+        self.assertEqual([('prepare', None), ('detect', 'GAIA-DR3'), ('scamp', 'GAIA-DR3'), ('detect', 'GAIA-DR3'), ('zp', 'GAIA-DR3')], catalogs)
+
+    def test_astrometric_catalog(self):
+        catalogs = self.run_command('--astrom_refcat', 'GAIA-DR4')
+
+        self.assertEqual([('prepare', None), ('detect', 'GAIA-DR3'), ('scamp', 'GAIA-DR4'), ('detect', 'GAIA-DR4'), ('zp', 'GAIA-DR3')], catalogs)
+
+    def test_astrometric_and_photometric_catalogs(self):
+        catalogs = self.run_command('--astrom_refcat', 'GAIA-DR4', '--refcat', 'PS1')
+
+        self.assertEqual([('prepare', None), ('detect', 'GAIA-DR3'), ('scamp', 'GAIA-DR4'), ('detect', 'GAIA-DR4'), ('zp', 'PS1')], catalogs)
+
+    def test_unknown_astrometric_catalog(self):
+        with self.assertRaises(CommandError) as cm:
+            self.run_command('--astrom_refcat', 'PS1')
+
+        self.assertIn("invalid choice: 'PS1'", str(cm.exception))
+        self.assertEqual(0, self.PipelineProcess.objects.count())

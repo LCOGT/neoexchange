@@ -2328,6 +2328,33 @@ class TestFrame(TestCase):
             frame.set_quality(quality)
             self.assertEqual(expected_quality, frame.quality)
 
+
+class TestFrameMapFilter(TestCase):
+    """Frame.map_filter() on unsaved Frames"""
+
+    def make_frame(self, **kwargs):
+        params = {'filter': 'w', 'instrument': 'fa16', 'frametype': Frame.BANZAI_RED_FRAMETYPE}
+        params.update(kwargs)
+        return Frame(**params)
+
+    def test_w_maps_to_R(self):
+        self.assertEqual('R', self.make_frame().map_filter())
+
+    def test_other_photometric_catalog_keeps_filter(self):
+        self.assertEqual('rp', self.make_frame(filter='rp', photometric_catalog='PS1').map_filter())
+
+    def test_gaia_photometric_catalogs_map_to_G(self):
+        for phot_catalog in ('GAIA-DR1', 'GAIA-DR2', 'GAIA-DR3', 'GAIA-DR4'):
+            for obs_filter in ('w', 'rp'):
+                frame = self.make_frame(filter=obs_filter, photometric_catalog=phot_catalog)
+
+                self.assertEqual('G', frame.map_filter(), msg=f"{phot_catalog} {obs_filter}")
+
+    def test_non_LCO_frame_not_mapped(self):
+        frame = self.make_frame(frametype=Frame.NONLCO_FRAMETYPE, photometric_catalog='GAIA-DR4')
+
+        self.assertEqual('w', frame.map_filter())
+
 class TestWCSField(TestCase):
 
     def setUp(self):

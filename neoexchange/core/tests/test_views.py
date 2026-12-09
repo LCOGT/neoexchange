@@ -5866,6 +5866,21 @@ class TestCheckCatalogAndRefitNew(TestCase):
         self.assertEqual(-4, status)
         self.assertEqual(expected_num_new_frames_created, num_new_frames_created)
 
+    @patch('core.views.run_scamp')
+    @patch('core.views.get_reference_catalog', return_value=(None, None))
+    @patch('core.views.run_sextractor_make_catalog', return_value=(0, 'banzai_test_frame_ldac.fits'))
+    def test_gaia_reference_catalog_fetched(self, mock_sextractor, mock_get_reference_catalog, mock_scamp):
+
+        for desired_catalog in ('GAIA-DR2', 'GAIA-DR3', 'GAIA-DR4'):
+            status, num_new_frames_created = check_catalog_and_refit(self.configs_dir, self.temp_dir, self.test_banzai_fits, desired_catalog=desired_catalog)
+
+            # No reference catalog could be obtained
+            self.assertEqual(-6, status, msg=desired_catalog)
+            self.assertEqual(0, num_new_frames_created)
+            self.assertEqual(desired_catalog, mock_get_reference_catalog.call_args[1]['cat_name'])
+        self.assertEqual(3, mock_get_reference_catalog.call_count)
+        mock_scamp.assert_not_called()
+
     def test_find_block_for_frame_good(self):
 
         expected_block = self.test_block

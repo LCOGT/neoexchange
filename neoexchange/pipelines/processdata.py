@@ -25,7 +25,7 @@ from photometrics.catalog_subs import FITSHdrException, open_fits_catalog, \
     get_catalog_header, increment_red_level, get_reference_catalog, extract_catalog, \
     existing_catalog_coverage, reset_database_connection, get_header, \
     update_zeropoint, update_frame_zeropoint, get_or_create_CatalogSources, \
-    create_initial_MRO_wcs
+    create_initial_MRO_wcs, GAIA_CATALOG_EPOCHS
 from photometrics.photometry_subs import map_filter_to_calfilter
 from photometrics.external_codes import updateFITSWCS, updateFITScalib, get_catalog_apertures
 
@@ -539,7 +539,10 @@ class ZeropointProcessPipeline(PipelineProcess):
                     fits_filepath = os.path.join(os.path.dirname(catfile), fits_file)
 
                     # update the zeropoint computed above in a new Frame DB entry for the e92 frame
-                    ast_cat_name = 'GAIA-DR3'
+                    # Keep the Gaia release the astrometric fit recorded in the header (WCCATTYP)
+                    ast_cat_name = header.get('astrometric_catalog', None)
+                    if ast_cat_name not in GAIA_CATALOG_EPOCHS:
+                        ast_cat_name = 'GAIA-DR3'
                     header['astrometric_catalog'] = ast_cat_name
                     header['photometric_catalog'] = phot_cat_name
                     logger.debug("Calling update_frame_zeropoint")

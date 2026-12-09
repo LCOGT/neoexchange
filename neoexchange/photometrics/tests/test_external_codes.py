@@ -386,6 +386,24 @@ class TestSCAMPRunner(ExternalCodeUnitTest):
         self.assertEqual(expected_status, status)
         self.assertTrue(os.path.exists(os.path.join(self.test_dir, 'scamp_neox_gaiadr2.cfg')))
 
+    def test_setup_scamp_dir_dr4(self):
+        # There is no DR4-specific config; the DR3 one names no catalog itself
+        expected_status = 0
+
+        status = setup_scamp_dir(self.source_dir, self.test_dir, 'GAIA-DR4_228.33+38.40_13.6500mx13.6500m_2026.5271.cat')
+
+        self.assertEqual(expected_status, status)
+        self.assertEqual(['scamp_neox_gaiadr3.cfg'], default_scamp_config_files('GAIA-DR4_228.33+38.40_13.6500mx13.6500m_2026.5271.cat'))
+        self.assertTrue(os.path.exists(os.path.join(self.test_dir, 'scamp_neox_gaiadr3.cfg')))
+
+    def test_scamp_options_dr4(self):
+
+        expected_options = '-ASTREF_CATALOG FILE -ASTREFCAT_NAME GAIA-DR4_228.33+38.40_13.6500mx13.6500m_2026.5271.cat -POSANGLE_MAXERR 1 -MATCH_FLIPPED N -XML_NAME foo_2m0.xml'
+
+        options = determine_scamp_options('foo_2m0.ldac', external_cat_name='/tmp/foo/GAIA-DR4_228.33+38.40_13.6500mx13.6500m_2026.5271.cat')
+
+        self.assertEqual(expected_options, options)
+
     def test_scamp_options(self):
 
         expected_options = '-ASTREF_CATALOG FILE -ASTREFCAT_NAME GAIA-DR3.cat -XML_NAME foo.xml'

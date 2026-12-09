@@ -83,7 +83,7 @@ from photometrics.external_codes import run_sextractor, run_swarp, run_hotpants,
 from photometrics.catalog_subs import open_fits_catalog, get_catalog_header, \
     determine_filenames, increment_red_level, funpack_fits_file, update_ldac_catalog_wcs, FITSHdrException, \
     get_reference_catalog, reset_database_connection, sanitize_object_name, \
-    find_block_for_frame, get_header, extract_catalog
+    find_block_for_frame, get_header, extract_catalog, GAIA_CATALOG_EPOCHS
 from photometrics.external_codes import determine_stats_in_boxes, determine_bad_subtractions_in_box_stats, format_box_stats_for_pretty_print
 from photometrics.external_codes import aperture_radius_label
 from photometrics.photometry_subs import calc_asteroid_snr, calc_sky_brightness
@@ -3852,11 +3852,11 @@ def check_catalog_and_refit(configs_dir, dest_dir, catfile, dbg=False, desired_c
         logger.error("Execution of SExtractor failed")
         return -4, 0
 
-    # If desired catalog is GAIA-DR2 or -DR3, need to grab it ourselves as SCAMP does
-    # not support it (scamp>=2.13.1 would but we have 2.0.4) and propagate the star
+    # If desired catalog is a Gaia one, need to grab it ourselves as SCAMP does
+    # not support it (scamp>=2.13.1 would up to DR3 but we have 2.0.4) and propagate the star
     # positions to the epoch of the observation, which no version of SCAMP does for a
     # local catalog file
-    if desired_catalog == 'GAIA-DR2' or desired_catalog == 'GAIA-DR3':
+    if desired_catalog in GAIA_CATALOG_EPOCHS:
         refcat, num_ref_srcs = get_reference_catalog(dest_dir, header['field_center_ra'],
             header['field_center_dec'], header['field_width'], header['field_height'],
             cat_name=desired_catalog, epoch=header['obs_midpoint'])

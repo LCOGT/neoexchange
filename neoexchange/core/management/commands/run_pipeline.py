@@ -11,6 +11,7 @@ from core.models import PipelineProcess
 from core.models.async_process import ASYNC_STATUS_CREATED, ASYNC_TERMINAL_STATES
 from core.tasks import run_pipeline
 from core.views import determine_images_and_catalogs
+from photometrics.catalog_subs import GAIA_CATALOG_EPOCHS
 
 
 class Command(BaseCommand):
@@ -43,7 +44,9 @@ class Command(BaseCommand):
                     const='GAIA-DR3',
                     nargs='?',
                     choices=['GAIA-DR3', 'GAIA-DR2', 'PS1', 'REFCAT2', 'SkyMapper'],
-                    help='Reference catalog: choice of GAIA-DR3, GAIA-DR2, PS1, REFCAT2, SkyMapper (default: %(default)s)')
+                    help='Photometric reference catalog for the zeropoint: choice of GAIA-DR3, GAIA-DR2, PS1, REFCAT2, SkyMapper (default: %(default)s)')
+        parser.add_argument('--astrom_refcat', default='GAIA-DR3', choices=sorted(GAIA_CATALOG_EPOCHS),
+                    help='Astrometric reference catalog for the WCS fit: choice of %(choices)s (default: %(default)s)')
         parser.add_argument('--tempdir', action="store", default=default_tempdir, help=f'Temporary processing directory name (e.g. {default_tempdir}')
         parser.add_argument('--zp_tolerance', type=float, default=0.1, help='Tolerance on zeropoint std.dev for a good fit (default: %(default)s) mag')
         parser.add_argument('--overwrite', default=False, action='store_true', help='Whether to ignore existing files/DB entries and overwrite')
@@ -133,13 +136,15 @@ class Command(BaseCommand):
                         'name'   : 'proc-astromfit',
                         'inputs' : {'fits_file' : fits_filepath,
                                     'ldac_catalog' : os.path.join(dataroot, options['tempdir'], fits_file.replace(mapping['proc-astromfit'][0], mapping['proc-astromfit'][1])),
-                                    'datadir' : os.path.join(dataroot, options['tempdir'])
+                                    'datadir' : os.path.join(dataroot, options['tempdir']),
+                                    'desired_catalog' : options['astrom_refcat']
                                     }
                     },
                     {
                         'name'   : 'proc-extract',
                         'inputs' : {'fits_file': os.path.join(dataroot, options['tempdir'], fits_file.replace(mapping['proc-extract'][0], mapping['proc-extract'][1])),
                                    'datadir': os.path.join(dataroot, options['tempdir']),
+                                   'desired_catalog' : options['astrom_refcat'],
                                    'overwrite' : options['overwrite'],
                                    'catalog_type' : catalog_type,
                                    'dia' : options['dia']}

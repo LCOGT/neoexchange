@@ -302,7 +302,7 @@ class Frame(models.Model):
         if self.frametype not in [self.NONLCO_FRAMETYPE, self.SATELLITE_FRAMETYPE]:
             if self.filter == 'solar' or self.filter == 'w' or self.filter == 'LL':
                 new_filter = 'R'
-            if self.photometric_catalog in ['GAIA-DR1', 'GAIA-DR2', 'GAIA-DR3']:
+            if self.photometric_catalog in ['GAIA-DR1', 'GAIA-DR2', 'GAIA-DR3', 'GAIA-DR4']:
                 new_filter = 'G'
             if ades:
                 if self.filter in ['gp', 'rp', 'ip', 'zs', 'w']:

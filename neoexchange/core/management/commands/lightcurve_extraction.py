@@ -46,7 +46,7 @@ from astrometrics.time_subs import datetime2mjd_utc
 from core.archive_subs import make_data_dir
 from core.models import Block, Frame, SuperBlock, SourceMeasurement, CatalogSources, DataProduct
 from core.utils import save_dataproduct
-from photometrics.catalog_subs import search_box, sanitize_object_name
+from photometrics.catalog_subs import search_box, sanitize_object_name, GAIA_CATALOG_EPOCHS
 from photometrics.gf_movie import make_gif
 from photometrics.photometry_subs import compute_fwhm, map_filter_to_wavelength
 
@@ -470,7 +470,7 @@ class Command(BaseCommand):
                         air_mass.append(S.sla_airmas(zenith_distance))
                         obs_site = frame.sitecode
                         catalog = frame.photometric_catalog
-                        if catalog == 'GAIA-DR2' or catalog == 'GAIA-DR3':
+                        if catalog in GAIA_CATALOG_EPOCHS:
                             outmag = 'GG'
                         elif catalog == 'UCAC4':
                             outmag = 'SR'

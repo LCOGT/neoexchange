@@ -207,3 +207,66 @@ class TestScampProcessPipelineRmsWarning(TestCase):
 
         self.assertFalse(warned)
         self.assertNotIn('exceeds', self.pipe.logs or '')
+
+
+class TestZeropointProcessPipelineAstrometricCatalog(TestCase):
+    """proc-zeropoint must record the Gaia release the astrometric fit was made
+    against (from the catalog header) in the Frames it updates"""
+
+    def setUp(self):
+        # Imported here, not at module level: see TestSExtractorProcessPipelineFailures
+        from pipelines.processdata import ZeropointProcessPipeline
+        self.cls = ZeropointProcessPipeline
+        self.inputs = {f: self.cls.inputs[f]['default'] for f in self.cls.inputs}
+        self.inputs.update({'ldac_catalog': '/data/Hera/20260712/coj2m002-ep07-20260712-0063-e92_ldac.fits'})
+        self.pipe = self.cls.create_timestamped(self.inputs)
+        self.header = {'astrometric_fit_status': 0,
+                       'astrometric_fit_rms': 0.03,
+                       'astrometric_fit_nstars': 40,
+                       'filter': 'rp'}
+        self.table = Table({'obs_mag': [15.0, 16.0, 17.0]})
+
+    def run_step(self):
+        """Run the step with the catalog reading, zeropoint fit and file/DB updates
+        mocked. Returns the mock update_frame_zeropoint"""
+        module = 'pipelines.processdata'
+        with patch.object(self.cls, 'setup', return_value=(self.header, self.table, object())), \
+                patch.object(self.cls, 'cross_match_and_zp', return_value=(27.5, 0.02, 0.1, 'g-r')), \
+                patch(module + '.update_zeropoint', side_effect=lambda header, table, *args, **kwargs: (header, table)), \
+                patch(module + '.updateFITScalib', return_value=(0, None)), \
+                patch(module + '.get_or_create_CatalogSources', return_value=(0, 0)), \
+                patch(module + '.update_frame_zeropoint') as mock_update_frame:
+            self.pipe.do_pipeline('/tmp', **self.inputs)
+        return mock_update_frame
+
+    def assert_astrometric_catalog(self, expected_catalog):
+        mock_update_frame = self.run_step()
+
+        self.assertEqual(2, mock_update_frame.call_count)
+        for call in mock_update_frame.call_args_list:
+            self.assertEqual(expected_catalog, call[0][0]['astrometric_catalog'])
+            self.assertEqual(expected_catalog, call[0][1])
+            self.assertEqual('PS1', call[0][2])
+
+    def test_GAIA_DR4_fit(self):
+        self.header['astrometric_catalog'] = 'GAIA-DR4'
+
+        self.assert_astrometric_catalog('GAIA-DR4')
+
+    def test_GAIA_DR3_fit(self):
+        self.header['astrometric_catalog'] = 'GAIA-DR3'
+
+        self.assert_astrometric_catalog('GAIA-DR3')
+
+    def test_GAIA_DR2_fit(self):
+        self.header['astrometric_catalog'] = 'GAIA-DR2'
+
+        self.assert_astrometric_catalog('GAIA-DR2')
+
+    def test_non_Gaia_catalog_in_header(self):
+        self.header['astrometric_catalog'] = '2MASS'
+
+        self.assert_astrometric_catalog('GAIA-DR3')
+
+    def test_no_catalog_in_header(self):
+        self.assert_astrometric_catalog('GAIA-DR3')
