@@ -687,6 +687,7 @@ def translate_catalog_code(code_or_name, ades_code=False):
                        'GAIA-DR1'    : 'Gaia1',
                        'GAIA-DR2'    : 'Gaia2',
                        'GAIA-DR3'    : 'Gaia3',
+                       'GAIA-EDR3'   : 'Gaia3E',
                        '2MASS'       : '2MASS',
                        'ATLAS-2'     : 'ATLAS2',
                        'PS1'         : 'PS1_DR1',

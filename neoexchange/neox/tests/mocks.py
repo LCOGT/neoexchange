@@ -1946,7 +1946,9 @@ def mock_fetch_sfu(sfu_value=None):
 def mock_get_vizier_catalog_table(ra, dec, ref_width, ref_height, cat_name="GAIA-DR2", set_row_limit=10, rmag_limit="<=15.0"):
     # RA_ICRS/DE_ICRS are the positions at the catalog epoch (2015.5 for GAIA-DR2), RAJ2000/DEJ2000
     # those propagated back to 2000.0 by Vizier; the proper motions are chosen to give a
-    # measurable shift when propagated to the mid-2020s
+    # measurable shift when propagated to the mid-2020s.
+    # Also stands in for get_gaia_archive_catalog_table() (GAIA-DR4), which returns the same
+    # columns and units (pinned by TestGetGaiaArchiveCatalogTable.test_same_columns_and_units_as_mock)
     row_data = [(122.87969710600, -58.07853650240,    4.0395,    3.8507, 17.9948,  0.0019,     0,
                  122.87957000000, -58.07841000000,    0.8079,    0.7701,   50.00,   -30.00,  0.10,  0.12),
                 (122.61441851900, -58.07346919930,    1.8437,    1.8947, 16.8281,  0.0009,     0,
@@ -1954,7 +1956,7 @@ def mock_get_vizier_catalog_table(ra, dec, ref_width, ref_height, cat_name="GAIA
                ]
 
     column_units = { 'RAJ2000' : u.deg, 'DEJ2000' : u.deg, 'e_RAJ2000' : u.mas, 'e_DEJ2000' : u.mas,
-                     'Gmag' : u.mag, 'e_Gmag' : u.mag, 'Dup' : '',
+                     'Gmag' : u.mag, 'e_Gmag' : u.mag, 'Dup' : None,
                      'RA_ICRS' : u.deg, 'DE_ICRS' : u.deg, 'e_RA_ICRS' : u.mas, 'e_DE_ICRS' : u.mas,
                      'pmRA' : u.mas / u.yr, 'pmDE' : u.mas / u.yr, 'e_pmRA' : u.mas / u.yr, 'e_pmDE' : u.mas / u.yr
                    }

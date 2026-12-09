@@ -3170,6 +3170,37 @@ class TestReadMPCOrbitFile(TestCase):
             self.assertEqual(expected_line, orblines[i])
 
 
+class TestTranslateCatalogCode(SimpleTestCase):
+
+    def test_code_to_name(self):
+        self.assertEqual('GAIA-DR2', translate_catalog_code('V'))
+        self.assertEqual('GAIA-DR3', translate_catalog_code('W'))
+        self.assertEqual('GAIA-EDR3', translate_catalog_code('X'))
+
+    def test_name_to_code(self):
+        self.assertEqual('V', translate_catalog_code('GAIA-DR2'))
+        self.assertEqual('W', translate_catalog_code('GAIA-DR3'))
+        self.assertEqual('X', translate_catalog_code('GAIA-EDR3'))
+
+    def test_name_to_ades(self):
+        self.assertEqual('Gaia2', translate_catalog_code('GAIA-DR2', ades_code=True))
+        self.assertEqual('Gaia3', translate_catalog_code('GAIA-DR3', ades_code=True))
+        self.assertEqual('Gaia3E', translate_catalog_code('GAIA-EDR3', ades_code=True))
+
+    def test_name_to_ades_lowercase(self):
+        self.assertEqual('Gaia3E', translate_catalog_code('gaia-edr3', ades_code=True))
+
+    def test_unknown(self):
+        self.assertEqual('', translate_catalog_code('1'))
+        self.assertEqual('', translate_catalog_code('FOO-CAT'))
+        self.assertEqual('', translate_catalog_code('FOO-CAT', ades_code=True))
+
+    def test_gaia_dr4_has_no_code_yet(self):
+        # The MPC has not assigned 80-column or ADES codes for Gaia DR4 (#679)
+        self.assertEqual('', translate_catalog_code('GAIA-DR4'))
+        self.assertEqual('', translate_catalog_code('GAIA-DR4', ades_code=True))
+
+
 class TestParseMPCObsFormat(TestCase):
 
     def setUp(self):

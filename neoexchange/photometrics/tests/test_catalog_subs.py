@@ -1214,6 +1214,16 @@ class TestGetGaiaArchiveCatalogTable(SimpleTestCase):
 
         self.assertEqual(GAIA_VIZIER_COLUMNS, cat_table.colnames)
 
+    def test_same_columns_and_units_as_mock(self):
+        # The GAIA-DR4 tests of get_reference_catalog() and cross_match() use
+        # mock_get_vizier_catalog_table() in place of this function
+        cat_table, _ = self.fetch(self.make_result())
+        mock_table, _ = mock_get_vizier_catalog_table(self.ra, self.dec, self.width, self.height)
+
+        self.assertEqual(sorted(cat_table.colnames), sorted(mock_table.colnames))
+        for column in cat_table.colnames:
+            self.assertEqual(cat_table[column].unit, mock_table[column].unit, msg=column)
+
     def test_epoch_2000_positions(self):
         # 17.5 years back from the GAIA-DR4 epoch with proper motions of (-10, +3) mas/yr
         expected_ra = self.ra + 10.0 * 17.5 / 3.6e6 / cos(radians(self.dec))
@@ -1761,6 +1771,24 @@ class TestExistingCatalogCoverage(TestCase):
         existing_catalog = existing_catalog_coverage(self.temp_dir, self.header['ra'], self.header['dec'], self.header['width'], self.header['height'], epoch=2026.52)
         self.assertEqual(new_catalog, existing_catalog)
 
+    def test_dr3_ignores_dr4(self):
+        dr4_catalog = os.path.join(self.temp_dir, 'GAIA-DR4_228.25+38.40_6.7500mx4.5000m_2026.5250.cat')
+        self.touch(dr4_catalog)
+
+        existing_catalog = existing_catalog_coverage(self.temp_dir, self.header['ra'], self.header['dec'], self.header['width'], self.header['height'], cat_name='GAIA-DR3', epoch=2026.52)
+
+        self.assertIsNone(existing_catalog)
+
+    def test_dr3_and_dr4_kept_apart(self):
+        dr3_catalog = os.path.join(self.temp_dir, 'GAIA-DR3_228.25+38.40_6.7500mx4.5000m_2026.5250.cat')
+        dr4_catalog = os.path.join(self.temp_dir, 'GAIA-DR4_228.25+38.40_6.7500mx4.5000m_2026.5250.cat')
+        self.touch(dr3_catalog)
+        self.touch(dr4_catalog)
+
+        for cat_name, expected_catalog in [('GAIA-DR3', dr3_catalog), ('GAIA-DR4', dr4_catalog)]:
+            existing_catalog = existing_catalog_coverage(self.temp_dir, self.header['ra'], self.header['dec'], self.header['width'], self.header['height'], cat_name=cat_name, epoch=2026.52)
+            self.assertEqual(expected_catalog, existing_catalog, msg=cat_name)
+
 
 class TestConvertCatfileToCorners(TestCase):
 
@@ -1851,6 +1879,15 @@ class TestParseCatfileName(SimpleTestCase):
         name_parts = parse_catfile_name('GAIA-DR3_228.33+38.40_6.7500mx4.5000m_2026.5271.cat')
 
         self.assertEqual(expected_parts, name_parts)
+
+    def test_gaia_dr4(self):
+        expected_parts = { 'cat_name' : 'GAIA-DR4', 'ra' : 122.5, 'dec' : -57.75,
+                           'width' : '39.7500m', 'height' : '39.7500m', 'epoch' : 2026.5271 }
+
+        name_parts = parse_catfile_name('GAIA-DR4_122.50-57.75_39.7500mx39.7500m_2026.5271.cat')
+
+        self.assertEqual(expected_parts, name_parts)
+        self.assertEqual(2026.5271, refcat_epoch_from_name('GAIA-DR4_122.50-57.75_39.7500mx39.7500m_2026.5271.cat'))
 
     def test_without_epoch(self):
         expected_parts = { 'cat_name' : 'GAIA-DR2', 'ra' : 0.12, 'dec' : 0.75,
