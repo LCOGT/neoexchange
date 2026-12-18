@@ -9,5 +9,12 @@ Disallow: /block/*/guidemovie/
 Disallow: /make-
 Disallow: /ephemeris/
 Disallow: /ptrneos/
+# Pages that compute ephemerides/fetch external data per request, or page
+# through large measurement tables
+Disallow: /feasibility/
+Disallow: /target/*/measurements/
+# Login-only pages
+Disallow: /schedule/
+Disallow: /calib-schedule/
 Disallow: /admin/
 Disallow: /accounts/

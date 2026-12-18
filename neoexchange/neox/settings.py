@@ -318,6 +318,11 @@ if 'test' in sys.argv:
     # ephemeris test results don't depend on the machine's astropy cache
     os.environ.setdefault('NEOX_IERS_A_FILE', os.path.join(BASE_DIR, 'astrometrics', 'tests', 'iers', 'finals2000A.all'))
 
+if 'test' in sys.argv or 'pytest' in sys.modules:
+    # Don't let cached home page/SFU values leak between tests; tests of the
+    # caching itself override this with a LocMemCache
+    CACHES = {'default': {'BACKEND': 'django.core.cache.backends.dummy.DummyCache'}}
+
 USE_FIREFOXDRIVER = True
 
 ##############################

@@ -14,7 +14,8 @@ GNU General Public License for more details.
 """
 
 from datetime import datetime
-from django.test import TestCase
+from django.core.cache import cache
+from django.test import TestCase, override_settings
 from django.http import HttpRequest
 from django.urls import resolve, reverse
 from django.template.loader import render_to_string
@@ -54,6 +55,24 @@ class HomePageTest(TestCase):
     def test_home_page_renders_home_template(self):
         response = self.client.get('/')
         self.assertTemplateUsed(response, 'core/home.html')
+
+
+@override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}})
+class HomePageCacheTest(TestCase):
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    @patch('core.views.build_unranked_list_params')
+    def test_ranking_cached_between_requests(self, mock_build):
+        mock_build.return_value = {'targets': 1, 'blocks': 0, 'latest': None, 'newest': []}
+
+        self.client.get('/')
+        response = self.client.get('/')
+
+        self.assertEqual(1, mock_build.call_count)
+        self.assertEqual(1, response.context['targets'])
 
 
 class EphemPageTest(TestCase):

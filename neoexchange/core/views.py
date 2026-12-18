@@ -37,6 +37,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.messages.views import SuccessMessageMixin
+from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist, ValidationError, FieldDoesNotExist
 from django.core.files.storage import default_storage
 from django.core.paginator import Paginator
@@ -103,8 +104,16 @@ logger = logging.getLogger(__name__)
 BOKEH_URL = "https://cdn.bokeh.org/bokeh/release/bokeh-{}.min."
 
 
+HOME_PARAMS_CACHE_KEY = 'home_unranked_list_params'
+
+
 def home(request):
-    params = build_unranked_list_params()
+    # Ranking computes an ephemeris and several queries per recent target, so
+    # cache it rather than redo it for every (often crawler) hit on the front page
+    params = cache.get(HOME_PARAMS_CACHE_KEY)
+    if params is None:
+        params = build_unranked_list_params()
+        cache.set(HOME_PARAMS_CACHE_KEY, params, 120)
 
     return render(request, 'core/home.html', params)
 

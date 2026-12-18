@@ -9337,6 +9337,9 @@ class TestRobotsTxt(TestCase):
         self.assertIn('User-agent: *', lines)
         self.assertIn('Disallow: /visibility_plot/', lines)
         self.assertIn('Disallow: /target/*/lc/', lines)
+        self.assertIn('Disallow: /feasibility/', lines)
+        self.assertIn('Disallow: /target/*/measurements/', lines)
+        self.assertIn('Disallow: /schedule/', lines)
 
 
 class TestRollbar404Filter(SimpleTestCase):
