@@ -1685,7 +1685,7 @@ def fetch_sfu(page=None):
     BeautifulSoup version of the page. In the event of parsing problems,
     (None, None) is returned."""
 
-    sfu_url = 'http://www.spaceweather.gc.ca/solarflux/sx-4-en.php'
+    sfu_url = 'https://www.spaceweather.gc.ca/forecast-prevision/solar-solaire/solarflux/sx-4-en.php'
 
     flux_datetime = None
     flux_sfu = None

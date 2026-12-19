@@ -14,13 +14,16 @@ GNU General Public License for more details.
 """
 
 from datetime import datetime
-from django.test import TestCase
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from mock import patch
+import astropy.units as u
 from django.forms.models import model_to_dict
 
 from core.models import Body, Proposal
 
 # Import module to test
-from core.forms import EphemQuery, ScheduleForm, ScheduleCadenceForm
+from core.forms import EphemQuery, ScheduleForm, ScheduleCadenceForm, get_cached_sfu, SFU_CACHE_KEY
 
 
 class EphemQueryFormTest(TestCase):
@@ -411,3 +414,31 @@ class TestScheduleCadenceForm(TestCase):
         form = ScheduleCadenceForm(data={'end_time' : 'pudding'})
         self.assertFalse(form.is_valid())
         self.assertEqual(form.errors['end_time'], ['Enter a valid date/time.'])
+
+
+@override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}})
+class TestGetCachedSFU(TestCase):
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    @patch('core.forms.fetch_sfu')
+    def test_fetches_once_then_uses_cache(self, mock_fetch):
+        sfu = u.def_unit(['sfu', 'solar flux unit'], 10000.0*u.Jy)
+        mock_fetch.return_value = (datetime(2026, 12, 18, 20, 0, 0), 123.4 * sfu)
+
+        self.assertEqual(123.4, get_cached_sfu())
+        self.assertEqual(123.4, get_cached_sfu())
+
+        self.assertEqual(1, mock_fetch.call_count)
+        self.assertEqual(123.4, cache.get(SFU_CACHE_KEY))
+
+    @patch('core.forms.fetch_sfu')
+    def test_failed_fetch_uses_and_caches_default(self, mock_fetch):
+        mock_fetch.return_value = (None, None)
+
+        self.assertEqual(70.0, get_cached_sfu())
+        self.assertEqual(70.0, get_cached_sfu())
+
+        self.assertEqual(1, mock_fetch.call_count)

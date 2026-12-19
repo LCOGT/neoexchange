@@ -6,6 +6,12 @@ Portal for scheduling observations of NEOs (and other Solar System objects) usin
 
 ## History
 
+### 3.17.5
+* Reduce the load from web crawlers, which was causing worker timeouts and site outages:
+  * Disallow the spectroscopic feasibility, measurement and scheduling pages in robots.txt
+  * Cache the solar radio flux used by the spectroscopic feasibility page instead of fetching it on every request
+  * Cache the home page's list of new targets for 2 minutes
+
 ### 3.17.4
 * Stop reporting Http404s to Rollbar 
 * Add robots.txt to keep crawlers off HORIZONS-backed and plot pages

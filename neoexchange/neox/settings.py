@@ -8,7 +8,7 @@ import sys
 import rollbar
 from django.utils.crypto import get_random_string
 
-VERSION = '3.17.4'
+VERSION = '3.17.5'
 
 CURRENT_PATH = os.path.dirname(os.path.realpath(__file__))
 PRODUCTION = True if CURRENT_PATH.startswith('/var/www') else False
@@ -317,6 +317,11 @@ if 'test' in sys.argv:
     # Pin the IERS Earth orientation table (for UT1-UTC) to a copy in the repo so
     # ephemeris test results don't depend on the machine's astropy cache
     os.environ.setdefault('NEOX_IERS_A_FILE', os.path.join(BASE_DIR, 'astrometrics', 'tests', 'iers', 'finals2000A.all'))
+
+if 'test' in sys.argv or 'pytest' in sys.modules:
+    # Don't let cached home page/SFU values leak between tests; tests of the
+    # caching itself override this with a LocMemCache
+    CACHES = {'default': {'BACKEND': 'django.core.cache.backends.dummy.DummyCache'}}
 
 USE_FIREFOXDRIVER = True
 

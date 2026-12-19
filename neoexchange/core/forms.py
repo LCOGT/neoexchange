@@ -19,6 +19,7 @@ import logging
 from django import forms
 from django.db.models import Q
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 from astrometrics.sources_subs import fetch_sfu, fetch_filter_list
@@ -442,6 +443,30 @@ class MPCReportForm(forms.Form):
             raise forms.ValidationError('Block ID %s is not valid' % self.cleaned_data['block_id'])
 
 
+SFU_CACHE_KEY = 'spectro_feasibility_sfu'
+DEFAULT_SFU = 70.0
+
+
+def get_cached_sfu():
+    """Return the current solar radio flux (in sfu) as a float, fetching it from
+    the NRC/NRCan page at most once an hour. If the fetch fails, the default of
+    70 sfu is returned and cached for 10 minutes so a slow or down site isn't
+    retried on every request."""
+
+    sfu = cache.get(SFU_CACHE_KEY)
+    if sfu is None:
+        flux_sfu = fetch_sfu()[1]
+        if flux_sfu is None:
+            sfu = DEFAULT_SFU
+            cache.set(SFU_CACHE_KEY, sfu, 600)
+        else:
+            # Cache the bare float: the Quantity's 'sfu' unit is defined inside
+            # fetch_sfu() and isn't a registered unit to unpickle against
+            sfu = flux_sfu.value
+            cache.set(SFU_CACHE_KEY, sfu, 3600)
+    return sfu
+
+
 class SpectroFeasibilityForm(forms.Form):
     instrument_code = forms.ChoiceField(required=True, choices=SPECTRO_SITES)
     magnitude = forms.FloatField()
@@ -451,7 +476,7 @@ class SpectroFeasibilityForm(forms.Form):
     sfu = forms.FloatField(disabled=True, required=True)
 
     def __init__(self, *args, **kwargs):
-        sfu_values = fetch_sfu()
+        sfu = get_cached_sfu()
         body = kwargs.pop('body', None)
         mag = None
         if body and isinstance(body, Body):
@@ -462,9 +487,7 @@ class SpectroFeasibilityForm(forms.Form):
             mag = body.vmag
         super(SpectroFeasibilityForm, self).__init__(*args, **kwargs)
         self.fields['magnitude'].initial = mag
-        # Set default SFU value of 70; replace with value from fetch if it isn't None
-        self.fields['sfu'].initial = 70.0
-        self.fields['sfu'].initial = self.fields['sfu'].initial if sfu_values[1] is None else sfu_values[1].value
+        self.fields['sfu'].initial = sfu
 
 
 class AddTargetForm(forms.Form):
