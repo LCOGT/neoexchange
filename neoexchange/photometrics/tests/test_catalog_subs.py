@@ -3557,7 +3557,7 @@ class TestExtractCatalog(FITSUnitTest):
                        'field_width': '26.5953m',
                        'filter': 'w',
                        'framename': 'lsc1m005-fa15-20220730-0319-e00.fits',
-                       'fwhm': 3.335374522705078,
+                       'fwhm': 3.222219117,
                        'instrument': 'fa15',
                        'obs_date': datetime(2022, 7, 31,  3, 38,  8, 692000),
                        'obs_midpoint': datetime(2022, 7, 31,  3, 39, 11, 178500),
@@ -4003,6 +4003,7 @@ class TestUpdateZeropoint(SimpleTestCase):
 
         self.assertEqual(28.0, header['zeropoint'])
         self.assertEqual(0.05, header['zeropoint_err'])
+        self.assertEqual('py_zp_cvc-V0.2.2', header['zeropoint_src'])
         self.assertEqual(6.0, header['zeropoint_aperture_pixels'])
         assert_allclose([18.0, 17.0], table['obs_mag'])
 
@@ -4597,7 +4598,7 @@ class MakeSEXTFileTest(FITSUnitTest):
                         'obs_mag': 21.4523,
                         'theta': -74.1,
                         'elongation': 1.087,
-                        'fwhm': 3.30,
+                        'fwhm': 3.89,
                         'flags': 0,
                         'deltamu': 0.828,
                         'flux': 1835.1,
@@ -4655,7 +4656,7 @@ class MakeSEXTFileTest(FITSUnitTest):
                             'obs_mag': 18.4868,
                             'theta': 7.218,
                             'elongation': 1.005,
-                            'fwhm': 1.30,
+                            'fwhm': 1.53,
                             'flags': 0,
                             'deltamu': 5.605,
                             'flux': 4983.4,
@@ -4693,7 +4694,7 @@ class MakeSEXTFileTest(FITSUnitTest):
                             'obs_mag': 16.2081,
                             'theta': -77.62,
                             'elongation': 1.00,
-                            'fwhm': 3.34,
+                            'fwhm': 3.93,
                             'flags': 0,
                             'deltamu': 3.9049,
                             'flux': 40643.1,
@@ -4708,7 +4709,7 @@ class MakeSEXTFileTest(FITSUnitTest):
                               'obs_mag': 16.2081,
                               'theta': -77.62,
                               'elongation': 1.00,
-                              'fwhm': 3.34,
+                              'fwhm': 3.93,
                               'flags': 0,
                               'deltamu': 3.9049,
                               'flux': 40643.1,
@@ -4723,7 +4724,7 @@ class MakeSEXTFileTest(FITSUnitTest):
                               'obs_mag': 16.2081,
                               'theta': -77.62,
                               'elongation': 1.00,
-                              'fwhm': 3.34,
+                              'fwhm': 3.93,
                               'flags': 0,
                               'deltamu': 3.9049,
                               'flux': 40643.1,
@@ -4738,7 +4739,7 @@ class MakeSEXTFileTest(FITSUnitTest):
                             'obs_mag': 18.4868,
                             'theta': 7.218,
                             'elongation': 1.005,
-                            'fwhm': 1.30,
+                            'fwhm': 1.53,
                             'flags': 0,
                             'deltamu': 5.605,
                             'flux': 4983.4,
@@ -5297,11 +5298,64 @@ class TestDetermineFWHM(FITSUnitTest):
 
     def test_fwhm_photpipe(self):
         header, table = extract_catalog(self.test_photpipefilename)
-        expected_fwhm = 3.335374522
+        expected_fwhm = 3.222219117
 
         fwhm = determine_fwhm(header, table)
 
         assert_allclose(expected_fwhm, fwhm, rtol=self.rtol)
+
+    def make_snr_table(self):
+        """10 bright stars (S/N~100), 1 bright galaxy and 50 faint narrow detections (S/N~5)"""
+        fwhms = [4.9, 5.0, 5.0, 5.1, 5.0, 4.9, 5.1, 5.0, 5.0, 5.0] + [25.0,] + 50*[1.5,]
+        mag_errs = 11*[0.01,] + 50*[0.2,]
+
+        return Table({'fwhm' : fwhms, 'obs_mag_err' : mag_errs, 'flags' : len(fwhms)*[0,]})
+
+    def test_faint_sources_and_outliers_excluded(self):
+        expected_fwhm = 5.0 * self.test_header['pixel_scale']
+
+        fwhm = determine_fwhm(self.test_header, self.make_snr_table())
+
+        assert_allclose(expected_fwhm, fwhm, rtol=self.rtol)
+
+    def test_multi_aperture_uses_best_snr(self):
+        expected_fwhm = 5.0 * self.test_header['pixel_scale']
+        table = self.make_snr_table()
+        mag_errs = np.array(table['obs_mag_err'])
+        table['obs_mag_err'] = np.column_stack((10*mag_errs, mag_errs, np.full(len(table), np.nan)))
+
+        fwhm = determine_fwhm(self.test_header, table)
+
+        assert_allclose(expected_fwhm, fwhm, rtol=self.rtol)
+
+    def test_no_bright_sources(self):
+        table = self.make_snr_table()[11:]
+
+        fwhm = determine_fwhm(self.test_header, table)
+
+        self.assertIsNone(fwhm)
+
+    def test_banzai_ldac_has_fwhm(self):
+        test_file = os.path.join('photometrics', 'tests', 'banzai_test_multiaper_ldac.fits')
+
+        header, table = extract_catalog(test_file, 'BANZAI_LDAC')
+
+        self.assertIn('fwhm', table.colnames)
+        with fits.open(test_file) as hdulist:
+            fwhm_image = hdulist[2].data['FWHM_IMAGE']
+            self.assertTrue(np.isin(table['fwhm'], fwhm_image).all())
+
+    def test_swope_mro_ldac_have_fwhm(self):
+        for test_name in ['swope_test_ldac.fits', 'mro_test_ldac.fits']:
+            with self.subTest(test_name=test_name):
+                test_file = os.path.join('photometrics', 'tests', test_name)
+
+                header, table = extract_catalog(test_file)
+
+                self.assertIn('fwhm', table.colnames)
+                with fits.open(test_file) as hdulist:
+                    fwhm_image = hdulist[2].data['FWHM_IMAGE']
+                    self.assertTrue(np.isin(table['fwhm'], fwhm_image).all())
 
 
 class TestMakeSourceMeasurementsFromTable(ExternalCodeUnitTest):

@@ -962,6 +962,7 @@ def banzai_ldac_catalog_mapping():
                     ('flags'         , 'FLAGS'),
                     ('flux_max'      , 'FLUX_MAX'),
                     ('threshold'     , 'MU_THRESHOLD'),
+                    ('fwhm'          , 'FWHM_IMAGE'),
                  ])
 
     return header_dict, table_dict
@@ -1096,6 +1097,7 @@ def swope_ldac_catalog_mapping(fixed_values_map={}):
                     ('flags'         , 'FLAGS'),
                     ('flux_max'      , 'FLUX_MAX'),
                     ('threshold'     , 'MU_THRESHOLD'),
+                    ('fwhm'          , 'FWHM_IMAGE'),
                  ])
 
     return header_dict, table_dict, fixed_values_map
@@ -1177,6 +1179,7 @@ def mro_ldac_catalog_mapping(fixed_values_map={}):
                     ('flags'         , 'FLAGS'),
                     ('flux_max'      , 'FLUX_MAX'),
                     ('threshold'     , 'MU_THRESHOLD'),
+                    ('fwhm'          , 'FWHM_IMAGE'),
                  ])
 
     return header_dict, table_dict, fixed_values_map
@@ -2059,33 +2062,42 @@ def read_sextractor_apertures(config_file):
     raise NeoException(f"#{ZP_APERTURE_MARKER} {zp_diameter} in {config_file} is not one of its PHOT_APERTURES {diameters}")
 
 
-def determine_fwhm(header, table):
-    """Determines the median FWHM for the <table> from the `fwhm` column if it exists
-    or from `major/minor_axis` columns if it doesn't
-    The FWHM is multiplied by the pixel scale from <header> before being returned."""
-
-    fwhm = None
+def determine_fwhm(header, table, min_snr=50.0):
+    """Determines the FWHM (in arcsec) for the <table> as the sigma-clipped median over the
+    unflagged sources with a signal-to-noise greater than [min_snr].
+    The FWHM comes from the `fwhm` column if it exists or from the `major/minor_axis` columns if
+    it doesn't; windowed axes (AWIN/BWIN_IMAGE) underestimate the FWHM, so `fwhm` is preferred.
+    The FWHM is multiplied by the pixel scale from <header> before being returned.
+    None is returned if there are no suitable columns or sources."""
 
     # Filter to FLAGS==0 if not done already
     sources = table[table['flags'] == 0]
 
-    # Extract fwhm column if present
     if 'fwhm' in sources.colnames:
-        # Mask out sources with FWHM = 0.0
-        mask = sources['fwhm'] > 0
-        fwhms = sources[mask]['fwhm']
+        fwhms = np.array(sources['fwhm'], dtype=float)
     elif 'major_axis' in sources.colnames and 'minor_axis' in sources.colnames:
-        # This came from gaia_astrometry_service
-        # (https://github.com/LCOGT/gaia-astrometry.net-service/blob/08eca63e753240395756835c5166d798bbacccad/gaia_astrometry_service/catalog.py)
-        # provenance unknown...
-        fwhms = 2.0 * (np.log(2) * (sources['major_axis'] ** 2.0 + sources['minor_axis'] ** 2.0)) ** 0.5
+        # Assumes a Gaussian profile and that the axes are the 1-sigma (rms) SExtractor ones
+        fwhms = 2.0 * np.sqrt(np.log(2) * (np.array(sources['major_axis'], dtype=float) ** 2 + np.array(sources['minor_axis'], dtype=float) ** 2))
     else:
-        fwhms = []
-    if len(fwhms) > 0:
-        fwhm = np.nanmedian(fwhms)
-        fwhm = fwhm * header.get('pixel_scale', 1.0)
+        return None
 
-    return fwhm
+    good = np.isfinite(fwhms) & (fwhms > 0)
+    if 'obs_mag_err' in sources.colnames:
+        # Faint detections and noise peaks greatly outnumber the well-measured stars and are much
+        # narrower than the PSF, so would dominate the median
+        mag_errs = np.array(sources['obs_mag_err'], dtype=float)
+        mag_errs = np.where(mag_errs > 0, mag_errs, np.inf)
+        if mag_errs.ndim == 2:
+            # Multi-aperture catalog; use the best S/N aperture for each source
+            mag_errs = mag_errs.min(axis=1)
+        good &= (2.5 / log(10)) / mag_errs > min_snr
+    if not good.any():
+        logger.warning(f"No unflagged sources with S/N > {min_snr} to determine the FWHM from")
+        return None
+
+    _, fwhm, _ = sigma_clipped_stats(fwhms[good], sigma=3.0, maxiters=10)
+
+    return fwhm * header.get('pixel_scale', 1.0)
 
 def update_zeropoint(header, table, avg_zeropoint, std_zeropoint, include_zperr=True, zp_aperture_pix=None):
 
@@ -2094,7 +2106,7 @@ def update_zeropoint(header, table, avg_zeropoint, std_zeropoint, include_zperr=
         avg_zeropoint = header['zeropoint'] + avg_zeropoint
     header['zeropoint'] = avg_zeropoint
     header['zeropoint_err'] = std_zeropoint
-    header['zeropoint_src'] = 'py_zp_cvc-V0.2.1'
+    header['zeropoint_src'] = 'py_zp_cvc-V0.2.2'
     # Record the radius of the aperture the zeropoint was fitted with. [zp_aperture_pix] is what the
     # caller fitted (ZeropointProcessPipeline.do_pipeline); without it, a single-aperture catalog's
     # obs_mag is SExtractor's first fixed aperture, SEXAPED1 (image headers have none, so it can be

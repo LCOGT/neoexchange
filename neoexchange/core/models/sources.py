@@ -12,7 +12,7 @@ GNU General Public License for more details.
 """
 import logging
 import warnings
-from math import ceil, log10, pi, sqrt
+from math import ceil, log, log10, pi, sqrt
 
 from astropy.wcs import FITSFixedWarning
 from django.db import models
@@ -365,7 +365,9 @@ class CatalogSources(models.Model):
         return elongation
 
     def make_fwhm(self):
-        fwhm = ((self.major_axis+self.minor_axis)/2)*2
+        """Returns the FWHM (in pixels), assuming a Gaussian profile. The axes are 1-sigma (rms)
+        values which are mostly windowed (AWIN/BWIN_IMAGE), so this underestimates the true FWHM."""
+        fwhm = 2.0 * sqrt(log(2) * (self.major_axis**2 + self.minor_axis**2))
         return fwhm
 
     def make_mu_max(self):
