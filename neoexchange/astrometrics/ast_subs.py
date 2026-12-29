@@ -20,6 +20,10 @@ from math import degrees, sqrt
 from datetime import timedelta
 
 
+# The MPC switches to a tilde and four base-62 digits after z9999.
+EXTENDED_NUMBER_START = 620000
+
+
 class PackedError(Exception):
     """Raised when an invalid pack code is found"""
 
@@ -114,6 +118,15 @@ def normal_to_packed(obj_name, dbg=False):
 
         if comet:
             packed_desig = "%04d%c       " % (number, comet_type)
+        elif number >= EXTENDED_NUMBER_START:
+            offset = number - EXTENDED_NUMBER_START
+            if offset >= 62 ** 4:
+                raise MutantError("Asteroid number exceeds the four-digit base-62 range")
+            digits = ''
+            for _ in range(4):
+                offset, digit = divmod(offset, 62)
+                digits = int_to_mutant_hex_char(digit) + digits
+            packed_desig = "~%s       " % digits
         else:
             packed_desig = "%c%04d       " % (int_to_mutant_hex_char( number // 10000), number % 10000)
     # If the name starts with four digits followed by an uppercase letter, it's

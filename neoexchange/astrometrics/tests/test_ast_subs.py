@@ -150,6 +150,16 @@ class TestNormalToPacked(TestCase):
         self.assertEqual(packed_desig, expected_desig)
         self.assertEqual(ret_code, 0)
 
+    def test_extended_numbers(self):
+        for number, expected in [('619999', 'z9999'), ('620000', '~0000'), ('620061', '~000z'),
+                                 ('687153', '~0HT7'), ('885377', '~172H'), ('3140113', '~AZaz'),
+                                 ('15396335', '~zzzz')]:
+            with self.subTest(number=number):
+                self.assertEqual(normal_to_packed(number), (expected + ' ' * 7, 0))
+
+    def test_number_out_of_range(self):
+        self.assertRaises(MutantError, normal_to_packed, '15396336')
+
     def test_comet_t1(self):
         expected_desig = '    CK13A010'
         packed_desig, ret_code = normal_to_packed('C/2013 A1')
