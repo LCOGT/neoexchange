@@ -137,6 +137,18 @@ class TestPackedToNormal(TestCase):
 
         self.assertEqual(expected, result)
 
+    def test_extended_numbers(self):
+        for packed, expected in [('~0000', '620000'), ('~000z', '620061'),
+                                 ('~AZaz', '3140113'), ('~zzzz', '15396335')]:
+            with self.subTest(packed=packed):
+                self.assertTrue(validate_packcode(packed))
+                self.assertEqual(packed_to_normal(packed), expected)
+
+    def test_invalid_extended_numbers(self):
+        for packed in ('~000', '~00000', '~000!', '~~000', '~0 00'):
+            with self.subTest(packed=packed):
+                self.assertRaises(PackedError, packed_to_normal, packed)
+
     def test_ast_I99A01A(self):
         expected = '1899 AA1'
 

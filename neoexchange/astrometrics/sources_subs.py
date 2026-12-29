@@ -47,6 +47,7 @@ from astropy.io import ascii
 from numpy.ma import is_masked
 
 import astrometrics.site_config as cfg
+from astrometrics.ast_subs import EXTENDED_NUMBER_START, mutant_hex_char_to_int
 from astrometrics.time_subs import parse_neocp_decimal_date, jd_utc2datetime, datetime2mjd_utc, mjd_utc2mjd_tt,\
     mjd_utc2datetime
 from astrometrics.ephem_subs import build_filter_blocks, MPC_site_code_to_domes, compute_ephem, perturb_elements,\
@@ -967,6 +968,10 @@ def validate_packcode(packcode):
     valid_half_months = 'ABCDEFGHJKLMNOPQRSTUVWXY'
     comet_desig = ['C', 'P', 'D', 'X', 'A']
 
+    if len(packcode) == 5 and packcode[0] == '~':
+        if any(mutant_hex_char_to_int(c) < 0 for c in packcode[1:]):
+            raise PackedError("Invalid base-62 digit in asteroid number")
+        return True
     if len(packcode) == 5 and ((packcode[0].isalpha() and packcode[1:].isdigit()) or packcode.isdigit()):
         return True
     if len(packcode) == 8 and packcode[0] in comet_desig and packcode[1] in valid_cent_codes:
@@ -1005,7 +1010,7 @@ def validate_text(text_string):
 def packed_to_normal(packcode):
     """Converts MPC packed provisional designations e.g. K10V01F to unpacked
     normal desigination i.e. 2010 VF1 including packed 5 digit number designations
-    i.e. L5426 to 215426"""
+    i.e. L5426 to 215426 and extended numbers such as ~0000 to 620000."""
 
 # Convert initial letter to century
     cent_codes = {'I' : 18, 'J' : 19, 'K' : 20}
@@ -1015,6 +1020,11 @@ def packed_to_normal(packcode):
 
     if not validate_packcode(packcode):
         raise PackedError("Invalid packcode %s" % packcode)
+    elif packcode[0] == '~':
+        offset = 0
+        for c in packcode[1:]:
+            offset = 62 * offset + mutant_hex_char_to_int(c)
+        return str(EXTENDED_NUMBER_START + offset)
     elif len(packcode) == 5 and packcode.isdigit():
         # Just a number
         return str(int(packcode))
